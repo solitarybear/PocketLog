@@ -1,0 +1,88 @@
+# PocketLog Architecture
+
+PocketLog is a local-only desktop application built with Python 3, PySide6 and
+SQLite. It has no network layer and no external services.
+
+## Layers
+
+| Layer | Modules | Responsibility |
+| --- | --- | --- |
+| Entry point | `pocketlog/__main__.py`, `app.py` | Create `QApplication`, load the icon, migrate legacy data, open the database and show the main window. |
+| Configuration | `config.py` | Resolve XDG data paths, environment overrides and legacy database migration. |
+| Persistence | `db.py`, `models.py` | Own the SQLite connection, schema, transactions and shared dataclasses. |
+| Domain | `money.py`, `balances.py`, `reports.py` | Integer-paise math, split rules, net balances, minimal transfers and period calculations. |
+| Repositories | `participants.py`, `expenses.py`, `settlements.py` | CRUD and queries for each entity. |
+| UI | `pocketlog/ui/*` | Sidebar shell, pages, dialogs, filters, themes and shared widgets. |
+
+The UI depends on repositories and report services; the domain and persistence
+layers do not import Qt. This keeps the core logic testable without a display.
+
+## Data flow
+
+1. A page calls a repository or `ReportService` method.
+2. Repositories validate input and write inside a transaction.
+3. The page emits `DataBus.changed`.
+4. `MainWindow` refreshes the visible page so every view reflects the write.
+5. Report pages request period aggregates from `ReportService`, which queries
+   expenses, shares and settlements.
+
+## Database
+
+SQLite stores four tables:
+
+- `participants` — people, with an `active` flag instead of destructive deletes.
+- `expenses` — description, integer paise, date, payer, notes and split type.
+- `expense_shares` — one row per participant sharing an expense, also integer
+  paise. The primary key prevents duplicate shares.
+- `settlements` — repayments between two participants.
+
+Foreign keys, check constraints, indexes, WAL mode and explicit transactions
+protect related records. Deleting an expense cascades to its shares; referenced
+participants cannot be deleted.
+
+## Money and splits
+
+All amounts are integer paise. Equal splits use `divmod` and assign the
+remainder deterministically by participant id, so shares always sum to the
+total. Custom splits must be non-negative and sum exactly to the amount.
+
+Balances use:
+
+```text
+net = paid - share + settlements sent - settlements received
+```
+
+A positive balance is receivable, a negative balance is payable, and suggested
+settlements reduce the number of payments without changing the net totals.
+
+## UI structure
+
+`MainWindow` hosts six stacked pages: Dashboard, Expenses, Balances,
+Settlements, Reports and Settings. A shared `QSettings` file stores the theme,
+window geometry and default-payer preference. `theme.py` generates the Qt
+stylesheet from light or dark palettes, and `assets/` holds the app icon plus
+small SVG indicators.
+
+The default-payer preference has two modes: `recent` uses the payer of the most
+recently added expense, and `fixed` uses a chosen participant. `ExpensesPage`
+resolves the preference when opening a new expense; editing always restores the
+expense's saved payer.
+
+The expense dialog keeps payer and sharers independent. For new expenses nobody
+is selected by default; a name click, Include checkbox, Select all or Clear
+updates `expense_shares` before saving.
+
+## Data location and migration
+
+The default database is `~/.local/share/pocketlog/pocketlog.db`. If a legacy
+`~/.local/share/hisaab/hisaab.db` exists and no PocketLog database exists,
+`config.migrate_legacy_data()` copies the database (including WAL/SHM files)
+once and leaves the source in place. Window geometry and theme are migrated from
+the old `QSettings` keys in the same way.
+
+## Testing
+
+`tests/` covers money parsing and rounding, split validation, participant
+history, expense CRUD, balances, minimal transfers, report periods, config
+migration and a headless PySide6 smoke test. UI tests set
+`QT_QPA_PLATFORM=offscreen`, so they run without a display.

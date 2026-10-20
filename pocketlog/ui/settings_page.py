@@ -1,0 +1,367 @@
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..errors import ValidationError
+from ..money import format_inr
+from ..reports import ReportService
+from .widgets import (
+    DataBus,
+    card_with_layout,
+    clear_table,
+    configure_table,
+    make_item,
+    make_scroll_page,
+    money_item,
+    page_header,
+    participant_label,
+    row_id,
+    section_title,
+    selected_row,
+)
+
+
+class SettingsPage(QWidget):
+    theme_change_requested = Signal(str)
+    expense_defaults_changed = Signal(str, object)
+
+    def __init__(
+        self,
+        service: ReportService,
+        bus: DataBus,
+        current_theme: str = "light",
+        parent=None,
+        *,
+        default_payer_mode: str = "recent",
+        default_payer_id: int | None = None,
+    ):
+        super().__init__(parent)
+        self.service = service
+        self.bus = bus
+        self._default_payer_mode = (
+            default_payer_mode if default_payer_mode in ("recent", "fixed") else "recent"
+        )
+        self._default_payer_id = default_payer_id
+        self._loading_defaults = False
+
+        scroll, body, layout = make_scroll_page()
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(scroll)
+
+        header, _ = page_header(
+            "Settings",
+            "Manage the people in your group. Deactivating someone keeps all of "
+            "their historical expenses and balances intact.",
+        )
+        layout.addWidget(header)
+
+        people_card, people_layout = card_with_layout((18, 16, 18, 16))
+        people_layout.addWidget(section_title("Participants"))
+
+        add_row = QHBoxLayout()
+        add_row.setSpacing(8)
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText("New participant name")
+        self.add_button = QPushButton("Add participant")
+        self.add_button.setObjectName("primary")
+        add_row.addWidget(self.name_edit, 1)
+        add_row.addWidget(self.add_button)
+        people_layout.addLayout(add_row)
+
+        self.people_table = QTableWidget()
+        configure_table(self.people_table, ["Name", "Status", "Net balance"])
+        people_layout.addWidget(self.people_table)
+        self.people_empty = QLabel("No participants yet. Add the first person above.")
+        self.people_empty.setObjectName("emptyState")
+        self.people_empty.setVisible(False)
+        people_layout.addWidget(self.people_empty)
+
+        actions = QHBoxLayout()
+        self.edit_button = QPushButton("Edit name")
+        self.edit_button.setObjectName("secondary")
+        self.toggle_button = QPushButton("Deactivate")
+        self.toggle_button.setObjectName("danger")
+        actions.addWidget(self.edit_button)
+        actions.addWidget(self.toggle_button)
+        actions.addStretch(1)
+        people_layout.addLayout(actions)
+        layout.addWidget(people_card)
+
+        appearance_card, appearance_layout = card_with_layout((18, 16, 18, 16))
+        appearance_layout.addWidget(section_title("Appearance"))
+        theme_row = QHBoxLayout()
+        theme_row.addWidget(QLabel("Theme"))
+        self.theme_combo = QComboBox()
+        self.theme_combo.addItem("Light", "light")
+        self.theme_combo.addItem("Dark", "dark")
+        index = self.theme_combo.findData(current_theme)
+        self.theme_combo.setCurrentIndex(index if index >= 0 else 0)
+        theme_row.addWidget(self.theme_combo)
+        theme_row.addStretch(1)
+        appearance_layout.addLayout(theme_row)
+        layout.addWidget(appearance_card)
+
+        defaults_card, defaults_layout = card_with_layout((18, 16, 18, 16))
+        defaults_layout.addWidget(section_title("Expense defaults"))
+        defaults_hint = QLabel(
+            "Choose who \u201cPaid by\u201d starts with for a new expense. Editing an "
+            "existing expense always keeps its saved payer."
+        )
+        defaults_hint.setObjectName("muted")
+        defaults_hint.setWordWrap(True)
+        defaults_layout.addWidget(defaults_hint)
+
+        payer_mode_row = QHBoxLayout()
+        payer_mode_row.addWidget(QLabel("Default payer"))
+        self.payer_mode_combo = QComboBox()
+        self.payer_mode_combo.addItem("Most recent expense's payer", "recent")
+        self.payer_mode_combo.addItem("Always the same person", "fixed")
+        mode_index = self.payer_mode_combo.findData(self._default_payer_mode)
+        self.payer_mode_combo.setCurrentIndex(mode_index if mode_index >= 0 else 0)
+        payer_mode_row.addWidget(self.payer_mode_combo)
+        payer_mode_row.addStretch(1)
+        defaults_layout.addLayout(payer_mode_row)
+
+        self.default_payer_holder = QWidget()
+        default_payer_row = QHBoxLayout(self.default_payer_holder)
+        default_payer_row.setContentsMargins(0, 0, 0, 0)
+        default_payer_row.addWidget(QLabel("Payer"))
+        self.default_payer_combo = QComboBox()
+        self.default_payer_combo.setMinimumWidth(220)
+        default_payer_row.addWidget(self.default_payer_combo)
+        default_payer_row.addStretch(1)
+        defaults_layout.addWidget(self.default_payer_holder)
+        layout.addWidget(defaults_card)
+
+        data_card, data_layout = card_with_layout((18, 16, 18, 16))
+        data_layout.addWidget(section_title("Data"))
+        data_note = QLabel(
+            "PocketLog works fully offline. All data is stored locally in this SQLite file:"
+        )
+        data_note.setObjectName("muted")
+        data_note.setWordWrap(True)
+        data_layout.addWidget(data_note)
+        path_label = QLabel(str(service.db.path))
+        path_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        path_label.setWordWrap(True)
+        data_layout.addWidget(path_label)
+        backup_note = QLabel(
+            "To back up your data, close the app and copy this file. "
+            "The database uses foreign keys and transactions to protect related records."
+        )
+        backup_note.setObjectName("muted")
+        backup_note.setWordWrap(True)
+        data_layout.addWidget(backup_note)
+        layout.addWidget(data_card)
+        layout.addStretch(1)
+
+        self.add_button.clicked.connect(self.add_participant)
+        self.name_edit.returnPressed.connect(self.add_participant)
+        self.edit_button.clicked.connect(self.edit_participant)
+        self.toggle_button.clicked.connect(self.toggle_participant)
+        self.people_table.itemSelectionChanged.connect(self._update_buttons)
+        self.theme_combo.currentIndexChanged.connect(self._theme_selected)
+        self.payer_mode_combo.currentIndexChanged.connect(self._payer_mode_selected)
+        self.default_payer_combo.currentIndexChanged.connect(
+            self._default_payer_selected
+        )
+        self._update_default_payer_visibility()
+        self.bus.changed.connect(self.refresh)
+        self.refresh()
+
+    def _update_default_payer_visibility(self) -> None:
+        self.default_payer_holder.setVisible(
+            self.payer_mode_combo.currentData() == "fixed"
+        )
+
+    def _populate_default_payers(self) -> None:
+        self._loading_defaults = True
+        self.default_payer_combo.blockSignals(True)
+        self.default_payer_combo.clear()
+        for participant in self.service.participants.list_all():
+            self.default_payer_combo.addItem(
+                participant_label(participant), participant.id
+            )
+        index = self.default_payer_combo.findData(self._default_payer_id)
+        if index < 0 and self.default_payer_combo.count():
+            index = 0
+            self._default_payer_id = self.default_payer_combo.itemData(0)
+        if index >= 0:
+            self.default_payer_combo.setCurrentIndex(index)
+        self.default_payer_combo.blockSignals(False)
+        self._loading_defaults = False
+
+    def set_expense_defaults(self, mode: str, participant_id: int | None) -> None:
+        self._default_payer_mode = mode if mode in ("recent", "fixed") else "recent"
+        self._default_payer_id = participant_id
+        self._loading_defaults = True
+        self.payer_mode_combo.blockSignals(True)
+        index = self.payer_mode_combo.findData(self._default_payer_mode)
+        self.payer_mode_combo.setCurrentIndex(index if index >= 0 else 0)
+        self.payer_mode_combo.blockSignals(False)
+        if participant_id is not None:
+            pindex = self.default_payer_combo.findData(participant_id)
+            if pindex >= 0:
+                self.default_payer_combo.blockSignals(True)
+                self.default_payer_combo.setCurrentIndex(pindex)
+                self.default_payer_combo.blockSignals(False)
+        self._loading_defaults = False
+        self._update_default_payer_visibility()
+
+    def _payer_mode_selected(self) -> None:
+        if self._loading_defaults:
+            return
+        mode = self.payer_mode_combo.currentData()
+        if mode not in ("recent", "fixed"):
+            mode = "recent"
+        participant_id = self.default_payer_combo.currentData()
+        self._default_payer_mode = mode
+        if participant_id is not None:
+            self._default_payer_id = participant_id
+        self._update_default_payer_visibility()
+        self.expense_defaults_changed.emit(mode, self._default_payer_id)
+
+    def _default_payer_selected(self) -> None:
+        if self._loading_defaults:
+            return
+        participant_id = self.default_payer_combo.currentData()
+        self._default_payer_id = participant_id
+        self.expense_defaults_changed.emit(self._default_payer_mode, participant_id)
+
+    def set_theme(self, theme: str) -> None:
+        index = self.theme_combo.findData(theme)
+        if index >= 0 and index != self.theme_combo.currentIndex():
+            self.theme_combo.blockSignals(True)
+            self.theme_combo.setCurrentIndex(index)
+            self.theme_combo.blockSignals(False)
+
+    def _theme_selected(self) -> None:
+        self.theme_change_requested.emit(self.theme_combo.currentData())
+
+    def refresh(self) -> None:
+        participants = self.service.participants.list_all()
+        self._populate_default_payers()
+        try:
+            balance_rows, _ = self.service.balance_report()
+        except ValidationError:
+            balance_rows = []
+        balances = {row.participant_id: row.net_paise for row in balance_rows}
+
+        clear_table(self.people_table)
+        self.people_table.setRowCount(len(participants))
+        for row, participant in enumerate(participants):
+            self.people_table.setItem(
+                row, 0, make_item(participant.name, data=participant.id)
+            )
+            self.people_table.setItem(
+                row, 1, make_item("Active" if participant.active else "Inactive")
+            )
+            self.people_table.setItem(
+                row, 2, money_item(balances.get(participant.id, 0), show_sign=True)
+            )
+        self.people_empty.setVisible(not participants)
+        self.people_table.setVisible(bool(participants))
+        self._update_buttons()
+
+    def _current_id(self) -> int | None:
+        row = selected_row(self.people_table)
+        if row is None:
+            return None
+        value = row_id(self.people_table, row)
+        return int(value) if value is not None else None
+
+    def _update_buttons(self) -> None:
+        participant_id = self._current_id()
+        self.edit_button.setEnabled(participant_id is not None)
+        self.toggle_button.setEnabled(participant_id is not None)
+        if participant_id is None:
+            self.toggle_button.setText("Deactivate")
+            self.toggle_button.setObjectName("danger")
+            self.toggle_button.style().unpolish(self.toggle_button)
+            self.toggle_button.style().polish(self.toggle_button)
+            return
+        participant = self.service.participants.get(participant_id)
+        self.toggle_button.setText("Deactivate" if participant.active else "Activate")
+        self.toggle_button.setObjectName("danger" if participant.active else "secondary")
+        self.toggle_button.style().unpolish(self.toggle_button)
+        self.toggle_button.style().polish(self.toggle_button)
+
+    def add_participant(self) -> None:
+        try:
+            self.service.participants.add(self.name_edit.text())
+        except ValidationError as exc:
+            QMessageBox.warning(self, "Cannot add participant", str(exc))
+            return
+        self.name_edit.clear()
+        self.bus.changed.emit()
+
+    def edit_participant(self) -> None:
+        participant_id = self._current_id()
+        if participant_id is None:
+            return
+        participant = self.service.participants.get(participant_id)
+        name, accepted = QInputDialog.getText(
+            self, "Edit participant", "Participant name:", text=participant.name
+        )
+        if not accepted:
+            return
+        try:
+            self.service.participants.rename(participant_id, name)
+        except ValidationError as exc:
+            QMessageBox.warning(self, "Cannot rename participant", str(exc))
+            return
+        self.bus.changed.emit()
+
+    def toggle_participant(self) -> None:
+        participant_id = self._current_id()
+        if participant_id is None:
+            return
+        participant = self.service.participants.get(participant_id)
+        if participant.active:
+            try:
+                rows, _ = self.service.balance_report()
+            except ValidationError:
+                rows = []
+            net = next(
+                (row.net_paise for row in rows if row.participant_id == participant_id),
+                0,
+            )
+            if net != 0:
+                settled = (
+                    f"{participant.name} still has an outstanding balance of "
+                    f"{format_inr(net, show_sign=True)}. "
+                )
+            else:
+                settled = ""
+            answer = QMessageBox.question(
+                self,
+                "Deactivate participant?",
+                f"Deactivate {participant.name}?\n\n{settled}"
+                "Their name will no longer appear for new expenses, but all "
+                "historical expenses, settlements and balances are preserved.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        try:
+            self.service.participants.set_active(participant_id, not participant.active)
+        except ValidationError as exc:
+            QMessageBox.warning(self, "Cannot update participant", str(exc))
+            return
+        self.bus.changed.emit()

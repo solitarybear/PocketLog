@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+SCHEMA_VERSION = 1
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS participants (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_participants_name_ci
+    ON participants(lower(name));
+
+CREATE TABLE IF NOT EXISTS expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+    amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+    expense_date TEXT NOT NULL,
+    payer_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE RESTRICT,
+    notes TEXT NOT NULL DEFAULT '',
+    split_type TEXT NOT NULL DEFAULT 'equal'
+        CHECK (split_type IN ('equal', 'custom')),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(expense_date);
+CREATE INDEX IF NOT EXISTS idx_expenses_payer ON expenses(payer_id);
+
+CREATE TABLE IF NOT EXISTS expense_shares (
+    expense_id INTEGER NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
+    participant_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE RESTRICT,
+    share_paise INTEGER NOT NULL CHECK (share_paise >= 0),
+    PRIMARY KEY (expense_id, participant_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_expense_shares_participant
+    ON expense_shares(participant_id);
+
+CREATE TABLE IF NOT EXISTS settlements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_participant_id INTEGER NOT NULL
+        REFERENCES participants(id) ON DELETE RESTRICT,
+    to_participant_id INTEGER NOT NULL
+        REFERENCES participants(id) ON DELETE RESTRICT,
+    amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+    settlement_date TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    CHECK (from_participant_id <> to_participant_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_settlements_date ON settlements(settlement_date);
+CREATE INDEX IF NOT EXISTS idx_settlements_from
+    ON settlements(from_participant_id);
+CREATE INDEX IF NOT EXISTS idx_settlements_to
+    ON settlements(to_participant_id);
+"""
+
+
+class Database:
+    """Owns the SQLite connection and schema.
+
+    The connection uses foreign keys, WAL journaling and a busy timeout so
+    related writes stay consistent and concurrent reads are cheap.
+    """
+
+    def __init__(self, path: str | Path):
+        self.path = str(path)
+        if self.path != ":memory:":
+            Path(self.path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+            self.path = str(Path(self.path).expanduser())
+        self.conn = sqlite3.connect(self.path, timeout=10)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA foreign_keys = ON")
+        self.conn.execute("PRAGMA busy_timeout = 5000")
+        if self.path != ":memory:":
+            self.conn.execute("PRAGMA journal_mode = WAL")
+        self._migrate()
+
+    def _migrate(self) -> None:
+        version = int(self.conn.execute("PRAGMA user_version").fetchone()[0])
+        if version > SCHEMA_VERSION:
+            raise RuntimeError(
+                f"Database schema version {version} is newer than this app supports."
+            )
+        if version < 1:
+            with self.transaction() as conn:
+                conn.executescript(SCHEMA)
+                conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    @contextmanager
+    def transaction(self):
+        """Run a group of statements atomically, rolling back on any error."""
+        try:
+            yield self.conn
+        except Exception:
+            self.conn.rollback()
+            raise
+        else:
+            self.conn.commit()
+
+    def close(self) -> None:
+        self.conn.close()
