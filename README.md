@@ -35,6 +35,46 @@ stored in one SQLite database under your home directory.
   payer of the most recent expense or always the same participant. Editing an
   expense always keeps its saved payer.
 
+## Credit cards and repayments
+
+1. In **Settings → Credit cards**, add a nickname for each card (for example,
+   “Aman · Travel”). Rename or archive cards without losing their records.
+2. In **Add expense**, choose **Payment method**. Savings account is the default;
+   select a named credit card for card purchases. The selected payer remains the
+   person responsible for that purchase in your shared group.
+3. In **Credit cards**, record bill repayments already made from savings.
+   These reduce the tracked card balance without creating another expense or
+   changing participant balances. Correct an incorrect repayment by deleting
+   the recorded entry and entering it again; no actual bank payment is reversed.
+4. **Dashboard** separates savings and credit-card spending. **Reports** also
+   shows spending for each individual card, respecting the selected date and
+   participant filters. A participant filter includes the full amount of each
+   expense involving that person; the Share column shows their own portion.
+
+Card balances cover all recorded purchases minus recorded repayments. Negative
+balances represent card credit. They are not bank statements: billing cycles,
+interest calculations, bank sync and pre-existing card debt are not included.
+Use **Settlements** for repayments between people, and **Credit cards** for card
+bill payments. Never record the same card bill again as a new expense.
+
+Existing databases upgrade automatically on first launch. Before upgrading a
+version-1 database, the app saves a consistent `*.pre-v2-<timestamp>.db` backup
+beside it. Old expenses start as **Savings account** because earlier versions
+stored no payment method; edit any historical card purchases to classify them.
+Close older running copies before launching the updated app. The old app cannot
+open the upgraded database; its pre-upgrade backup remains compatible.
+
+## Interface improvements
+
+- Larger text, bold expense amounts, roomier rows and Ubuntu-style light/dark themes.
+- **Shared with** and **Payment method** appear beside each expense; search also
+  matches sharers. Hover over descriptions for notes and split details.
+- Larger calendar popups everywhere, plus **Today** and **Yesterday** in the
+  expense form. The form scrolls on smaller screens with Save/Cancel always visible.
+- **Add expense** is available directly from the dashboard.
+- **Settings → Data → Save database backup** creates a consistent backup even
+  while the app is open, without overwriting an existing file.
+
 ## Requirements
 
 - Ubuntu (or another Linux desktop) with Python 3.10+ (tested with Python 3.12).
@@ -141,10 +181,11 @@ Optional overrides:
 - `POCKETLOG_DB=/path/to/file.db` — use a specific database file.
 - `POCKETLOG_DATA_DIR=/path/to/dir` — use a specific data directory.
 
-The SQLite file is created automatically on first launch. To back it up, close
-the app and copy `pocketlog.db` (and the `-wal`/`-shm` files if present). To start
-fresh, close the app and move that file away — never delete a file while the app
-is running.
+The SQLite file is created automatically on first launch. Use **Settings → Data →
+Save database backup** to save a consistent single-file snapshot. To restore,
+close all copies of PocketLog, move the current database and any matching
+`-wal`/`-shm` files to a safe folder, then copy your backup to the database path.
+Keep the displaced files until you have verified the restored data.
 
 ### Upgrading from Hisaab
 
@@ -166,6 +207,7 @@ pocketlog/
   models.py            dataclasses shared by the layers
   participants.py      participant repository
   expenses.py          expense repository (CRUD, filters, aggregates)
+  cards.py             credit-card accounts, tracked spending and repayments
   settlements.py       settlement repository
   balances.py          net balance and minimal-transfer calculations
   reports.py           date periods and dashboard/report service
@@ -177,7 +219,8 @@ pocketlog/
     balances_page.py   net balances and suggested payments
     settlements_page.py repayment form and history
     reports_page.py    period report, participant summary, expense list
-    settings_page.py   participant management, expense defaults, theme
+    settings_page.py   participants, cards, expense defaults, theme, backups
+    cards_page.py      card balances, repayment history and card settings
     period_filter.py   reusable date/preset/participant filter
     theme.py           light/dark palettes and shared stylesheet
     widgets.py         shared cards, tables, formatting helpers
@@ -188,6 +231,7 @@ tests/
   test_expenses.py
   test_balances.py
   test_reports.py
+  test_cards.py        cards, repayments, schema migration and live backup
   test_config.py       data paths and legacy database migration
   test_ui.py
 docs/

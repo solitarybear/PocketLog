@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from ..errors import ValidationError
 from ..money import format_inr, parse_paise
 from ..reports import ReportService
+from .widgets import configure_date_edit
 from .widgets import (
     DataBus,
     card_with_layout,
@@ -71,8 +72,7 @@ class SettlementsPage(QWidget):
         self.amount_edit = QLineEdit()
         self.amount_edit.setPlaceholderText("0.00")
         self.date_edit = QDateEdit(QDate.currentDate())
-        self.date_edit.setCalendarPopup(True)
-        self.date_edit.setDisplayFormat("dd MMM yyyy")
+        configure_date_edit(self.date_edit)
         self.notes_edit = QTextEdit()
         self.notes_edit.setPlaceholderText("Optional reference…")
         self.notes_edit.setFixedHeight(64)

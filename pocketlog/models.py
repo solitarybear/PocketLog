@@ -29,6 +29,8 @@ class Expense:
     notes: str
     split_type: str
     shares: tuple[Share, ...] = field(default_factory=tuple)
+    credit_card_id: int | None = None
+    payment_name: str = "Savings account"
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,9 @@ class ExpenseSummary:
     notes: str
     split_type: str
     shares_count: int
+    participant_names: str = ""
+    credit_card_id: int | None = None
+    payment_name: str = "Savings account"
 
 
 @dataclass(frozen=True)

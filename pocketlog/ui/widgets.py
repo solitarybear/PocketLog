@@ -6,6 +6,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCalendarWidget,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -83,7 +84,8 @@ def configure_table(table: QTableWidget, headers: list[str], stretch_last: bool 
     header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
     if headers:
         header.setSectionResizeMode(len(headers) - 1, QHeaderView.ResizeMode.Stretch)
-    table.setMinimumHeight(120)
+    table.verticalHeader().setDefaultSectionSize(42)
+    table.setMinimumHeight(150)
 
 
 def money_text(paise: int, show_sign: bool = False) -> str:
@@ -125,6 +127,7 @@ def money_item(paise: int, show_sign: bool = False) -> QTableWidgetItem:
         format_inr(paise, show_sign=show_sign),
         align_right=True,
         color=color,
+        bold=True,
     )
 
 
@@ -217,3 +220,15 @@ def toolbar_row(*widgets) -> QWidget:
         else:
             layout.addWidget(widget)
     return holder
+
+
+def configure_date_edit(edit) -> None:
+    edit.setCalendarPopup(True)
+    edit.setDisplayFormat("dd MMM yyyy")
+    edit.setMinimumWidth(185)
+    edit.setAccessibleName("Date")
+    calendar = edit.calendarWidget()
+    calendar.setMinimumSize(400, 320)
+    calendar.setGridVisible(False)
+    calendar.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
+    calendar.setNavigationBarVisible(True)

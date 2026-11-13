@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sqlite3
+
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -17,6 +19,8 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QRadioButton,
+    QScrollArea,
+    QFrame,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -35,6 +39,7 @@ from ..money import (
 )
 from ..reports import ReportService
 from .theme import NEGATIVE, POSITIVE
+from .widgets import configure_date_edit
 from .widgets import participant_label
 
 
@@ -60,7 +65,14 @@ class ExpenseDialog(QDialog):
         self.setMinimumWidth(760)
         self.setModal(True)
 
-        root = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        body = QWidget()
+        scroll.setWidget(body)
+        outer.addWidget(scroll)
+        root = QVBoxLayout(body)
         root.setContentsMargins(20, 18, 20, 16)
         root.setSpacing(12)
 
@@ -75,16 +87,33 @@ class ExpenseDialog(QDialog):
         self.description_edit.setPlaceholderText("Dinner, cab, groceries…")
         self.amount_edit = QLineEdit()
         self.amount_edit.setPlaceholderText("0.00")
+        self.amount_edit.setObjectName("amountInput")
         self.date_edit = QDateEdit()
-        self.date_edit.setCalendarPopup(True)
-        self.date_edit.setDisplayFormat("dd MMM yyyy")
+        configure_date_edit(self.date_edit)
         self.payer_combo = QComboBox()
         form.addRow("Description", self.description_edit)
         form.addRow("Amount (₹)", self.amount_edit)
-        form.addRow("Date", self.date_edit)
+        date_row = QHBoxLayout()
+        date_row.addWidget(self.date_edit, 1)
+        for label, offset in (("Today", 0), ("Yesterday", -1)):
+            button = QPushButton(label)
+            button.setObjectName("secondary")
+            button.clicked.connect(lambda _checked=False, days=offset: self.date_edit.setDate(QDate.currentDate().addDays(days)))
+            date_row.addWidget(button)
+        form.addRow("Date", date_row)
         form.addRow("Paid by", self.payer_combo)
+        self.payment_combo = QComboBox()
+        self.payment_combo.addItem("Savings account", None)
+        for card in self.service.cards.list():
+            if card["active"] or (expense and expense.credit_card_id == card["id"]):
+                suffix = " (archived)" if not card["active"] else ""
+                self.payment_combo.addItem("Credit card · " + card["name"] + suffix, card["id"])
+        self.payment_combo.setToolTip("Add credit cards in Settings. Record card bill payments on the Credit cards page.")
+        if expense:
+            self.payment_combo.setCurrentIndex(self.payment_combo.findData(expense.credit_card_id))
+        form.addRow("Payment method", self.payment_combo)
         root.addLayout(form)
-        hint = QLabel("The payer can be different from the people sharing this expense.")
+        hint = QLabel("Payer and sharers are independent. Add credit cards in Settings.")
         hint.setObjectName("muted")
         root.addWidget(hint)
 
@@ -134,7 +163,7 @@ class ExpenseDialog(QDialog):
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         header.resizeSection(1, 84)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.participants_table.verticalHeader().setDefaultSectionSize(34)
+        self.participants_table.verticalHeader().setDefaultSectionSize(42)
         self.participants_table.setMinimumHeight(150)
         self.participants_table.setMaximumHeight(280)
         split_layout.addWidget(self.participants_table)
@@ -170,10 +199,11 @@ class ExpenseDialog(QDialog):
         cancel_button.setObjectName("secondary")
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
-        root.addWidget(buttons)
+        outer.addWidget(buttons)
+        self.resize(820, 760)
 
         self._populate(self._available_participants(participants, expense))
-        table_height = min(280, 44 + self.participants_table.rowCount() * 31)
+        table_height = min(280, 44 + self.participants_table.rowCount() * 42)
         self.participants_table.setFixedHeight(max(150, table_height))
         self._load(expense)
         self._updating = False
@@ -577,6 +607,7 @@ class ExpenseDialog(QDialog):
                     shares,
                     notes,
                     split_type,
+                    credit_card_id=self.payment_combo.currentData(),
                 )
             else:
                 self.service.expenses.update(
@@ -588,8 +619,9 @@ class ExpenseDialog(QDialog):
                     shares,
                     notes,
                     split_type,
+                    credit_card_id=self.payment_combo.currentData(),
                 )
-        except ValidationError as exc:
+        except (ValidationError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Cannot save expense", str(exc))
             return
         self.saved = True

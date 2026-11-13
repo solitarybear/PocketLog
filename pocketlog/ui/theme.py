@@ -14,14 +14,14 @@ LIGHT = {
     "card": "#ffffff",
     "card_alt": "#fafafa",
     "text": "#2c2c2c",
-    "muted": "#767676",
+    "muted": "#606060",
     "border": "#d9d9d9",
     "input": "#ffffff",
     "header": "#ebebeb",
     "selection": "#e6e6e6",
     "accent": "#e95420",
     "accent_hover": "#cf3f0f",
-    "sidebar": "#ffffff",
+    "sidebar": "#ebebeb",
     "sidebar_text": "#3d3d3d",
     "sidebar_hover": "#ebebeb",
     "danger": "#c01c28",
@@ -56,13 +56,25 @@ def stylesheet(theme: str = "light") -> str:
     return f"""
     * {{
         font-family: "Ubuntu", "Cantarell", "Noto Sans", "DejaVu Sans", sans-serif;
-        font-size: 10pt;
+        font-size: 11pt;
         color: {c["text"]};
     }}
     QMainWindow, QWidget#appRoot, QWidget#pageBody, QScrollArea,
     QDialog, QMessageBox {{
         background: {c["bg"]};
     }}
+    QCalendarWidget QWidget {{ background: {c["card"]}; }}
+    QCalendarWidget QAbstractItemView {{
+        background: {c["card"]}; color: {c["text"]};
+        selection-background-color: {c["accent"]}; selection-color: white;
+        font-size: 12pt;
+    }}
+    QCalendarWidget QToolButton {{
+        color: {c["text"]}; background: {c["header"]};
+        padding: 8px; min-height: 24px;
+    }}
+    QLineEdit#amountInput {{ font-size: 18pt; font-weight: 700; }}
+    QPushButton:focus {{ border: 2px solid {c["accent"]}; }}
     QScrollArea {{ border: none; }}
     QWidget#scrollBody {{ background: {c["bg"]}; }}
 
@@ -78,7 +90,7 @@ def stylesheet(theme: str = "light") -> str:
     }}
     QLabel#appTagline {{
         color: {c["muted"]};
-        font-size: 9pt;
+        font-size: 10pt;
     }}
     QLabel#sidebarSection {{
         color: {c["muted"]};
@@ -88,7 +100,7 @@ def stylesheet(theme: str = "light") -> str:
     }}
     QPushButton#navButton {{
         text-align: left;
-        padding: 10px 14px;
+        padding: 13px 16px;
         border: none;
         border-radius: 7px;
         background: transparent;
@@ -117,15 +129,15 @@ def stylesheet(theme: str = "light") -> str:
     QLabel#subtitle, QLabel#muted {{ color: {c["muted"]}; }}
     QLabel#cardTitle {{
         color: {c["muted"]};
-        font-size: 9pt;
+        font-size: 10pt;
         font-weight: 700;
         letter-spacing: 0.4px;
     }}
     QLabel#statValue {{
-        font-size: 19pt;
+        font-size: 25pt;
         font-weight: 800;
     }}
-    QLabel#statHint {{ color: {c["muted"]}; font-size: 8.5pt; }}
+    QLabel#statHint {{ color: {c["muted"]}; font-size: 10pt; }}
     QLabel#positive {{ color: {POSITIVE}; font-weight: 700; }}
     QLabel#negative {{ color: {NEGATIVE}; font-weight: 700; }}
     QLabel#sectionTitle {{ font-size: 12pt; font-weight: 700; }}
@@ -175,7 +187,7 @@ def stylesheet(theme: str = "light") -> str:
         background: {c["input"]};
         border: 1px solid {c["border"]};
         border-radius: 7px;
-        padding: 6px 9px;
+        padding: 8px 11px;
         selection-background-color: {c["accent"]};
         selection-color: #ffffff;
     }}
@@ -220,7 +232,7 @@ def stylesheet(theme: str = "light") -> str:
         border-bottom: 1px solid {c["border"]};
         padding: 7px 6px;
         font-weight: 700;
-        font-size: 9pt;
+        font-size: 10pt;
     }}
     QTableCornerButton::section {{ background: {c["header"]}; border: none; }}
     QTableWidget QTableCornerButton::section {{ background: {c["header"]}; }}

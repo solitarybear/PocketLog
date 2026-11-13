@@ -28,13 +28,21 @@ layers do not import Qt. This keeps the core logic testable without a display.
 
 ## Database
 
-SQLite stores four tables:
+SQLite stores six tables (schema version 2):
 
 - `participants` — people, with an `active` flag instead of destructive deletes.
-- `expenses` — description, integer paise, date, payer, notes and split type.
+- `expenses` — description, integer paise, date, payer, notes, split type and
+  nullable `credit_card_id` (NULL means savings account).
 - `expense_shares` — one row per participant sharing an expense, also integer
   paise. The primary key prevents duplicate shares.
 - `settlements` — repayments between two participants.
+- `credit_cards` — unique nicknames and active/archived state.
+- `card_payments` — repayments to cards, deliberately excluded from expenses and
+  participant settlement calculations. Card balances aggregate purchases minus repayments.
+
+Version-1 upgrades create a SQLite online-backup snapshot before an explicit
+transaction adds the new schema. Failed upgrades roll back the DDL. User-created
+backups use the same snapshot API, exclusive file creation and private file permissions.
 
 Foreign keys, check constraints, indexes, WAL mode and explicit transactions
 protect related records. Deleting an expense cascades to its shares; referenced
@@ -57,8 +65,8 @@ settlements reduce the number of payments without changing the net totals.
 
 ## UI structure
 
-`MainWindow` hosts six stacked pages: Dashboard, Expenses, Balances,
-Settlements, Reports and Settings. A shared `QSettings` file stores the theme,
+`MainWindow` hosts seven stacked pages: Dashboard, Expenses, Balances,
+Settlements, Reports, Credit cards and Settings. A shared `QSettings` file stores the theme,
 window geometry and default-payer preference. `theme.py` generates the Qt
 stylesheet from light or dark palettes, and `assets/` holds the app icon plus
 small SVG indicators.

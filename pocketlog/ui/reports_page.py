@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import (
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QMessageBox,
     QTableWidget,
@@ -68,6 +69,13 @@ class ReportsPage(QWidget):
         for card in (total_card, count_card, receive_card, pay_card):
             stats.addWidget(card, 1)
         layout.addLayout(stats)
+        self.payment_summary = QLabel()
+        self.payment_summary.setObjectName("sectionTitle")
+        self.payment_summary.setWordWrap(True)
+        layout.addWidget(self.payment_summary)
+        self.payment_table = QTableWidget()
+        configure_table(self.payment_table, ["Payment method", "Expenses", "Period spending"])
+        layout.addWidget(self.payment_table)
 
         participants_card, participants_layout = card_with_layout()
         participants_layout.addWidget(section_title("Participant summary"))
@@ -111,8 +119,13 @@ class ReportsPage(QWidget):
         self.expense_table = QTableWidget()
         configure_table(
             self.expense_table,
-            ["Date", "Description", "Amount", "Paid by", "Split", "Notes"],
+            ["Date", "Description", "Amount", "Paid by", "Shared with", "Payment method"],
         )
+        expense_header = self.expense_table.horizontalHeader()
+        expense_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        for column in (4, 5):
+            expense_header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
+            expense_header.resizeSection(column, 170)
         self.expense_table.setMinimumHeight(230)
         expense_layout.addWidget(self.expense_table)
         self.expense_empty = empty_label("No expenses match this filter.")
@@ -136,6 +149,21 @@ class ReportsPage(QWidget):
             period, participant_id=participant_id, sort="date_desc"
         )
 
+        savings = sum(e.amount_paise for e in report.expenses if e.credit_card_id is None)
+        credit = report.total_paise - savings
+        self.payment_summary.setText(f"Savings account  {format_inr(savings)}   ·   Credit cards  {format_inr(credit)}")
+        methods = {}
+        for expense in report.expenses:
+            key = expense.credit_card_id
+            count, total, name = methods.get(key, (0, 0, expense.payment_name))
+            methods[key] = (count + 1, total + expense.amount_paise, name)
+        clear_table(self.payment_table)
+        self.payment_table.setRowCount(len(methods))
+        for row, (card_id, (count, total, name)) in enumerate(methods.items()):
+            self.payment_table.setItem(row, 0, make_item(("Credit card · " if card_id is not None else "") + name))
+            self.payment_table.setItem(row, 1, make_item(str(count)))
+            self.payment_table.setItem(row, 2, money_item(total))
+        self.payment_table.setVisible(bool(methods))
         self.total_value.setText(format_inr(report.total_paise))
         self.total_hint.setText(period.label)
         self.count_value.setText(str(report.expense_count))
@@ -183,7 +211,7 @@ class ReportsPage(QWidget):
                 1,
                 make_item(
                     expense.description,
-                    tooltip=expense.notes or expense.description,
+                    tooltip=f"{expense.description} · {expense.split_type.title()} split\n{expense.notes}",
                 ),
             )
             self.expense_table.setItem(
@@ -193,12 +221,12 @@ class ReportsPage(QWidget):
             self.expense_table.setItem(
                 row_index,
                 4,
-                make_item("Equal" if expense.split_type == "equal" else "Custom"),
+                make_item(expense.participant_names, tooltip=expense.participant_names),
             )
             self.expense_table.setItem(
                 row_index,
                 5,
-                make_item(expense.notes, tooltip=expense.notes or None),
+                make_item(expense.payment_name, tooltip=expense.payment_name),
             )
         self.expense_table.setVisible(bool(report.expenses))
         self.expense_empty.setVisible(not report.expenses)

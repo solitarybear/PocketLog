@@ -18,6 +18,7 @@ from .. import APP_NAME, __version__
 from ..db import Database
 from ..reports import ReportService
 from .balances_page import BalancesPage
+from .cards_page import CardsPage
 from .dashboard_page import DashboardPage
 from .expenses_page import ExpensesPage
 from .reports_page import ReportsPage
@@ -79,7 +80,7 @@ class MainWindow(QMainWindow):
 
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(218)
+        sidebar.setFixedWidth(238)
         sidebar_layout = QVBoxLayout(sidebar)
         sidebar_layout.setContentsMargins(16, 20, 16, 18)
         sidebar_layout.setSpacing(8)
@@ -108,6 +109,7 @@ class MainWindow(QMainWindow):
             "Settlements",
             "Reports",
             "Settings",
+            "Credit cards",
         ]
         for index, label in enumerate(nav_items):
             button = QPushButton(label)
@@ -121,6 +123,8 @@ class MainWindow(QMainWindow):
             self.nav_buttons.append(button)
             sidebar_layout.addWidget(button)
 
+        sidebar_layout.removeWidget(self.nav_buttons[5])
+        sidebar_layout.addWidget(self.nav_buttons[5])
         sidebar_layout.addStretch(1)
         self.theme_button = QPushButton("")
         self.theme_button.setObjectName("sidebarButton")
@@ -148,6 +152,7 @@ class MainWindow(QMainWindow):
             default_payer_mode=self.default_payer_mode,
             default_payer_id=self.default_payer_id,
         )
+        self.cards_page = CardsPage(self.service, self.bus)
         self.pages = [
             self.dashboard_page,
             self.expenses_page,
@@ -155,9 +160,12 @@ class MainWindow(QMainWindow):
             self.settlements_page,
             self.reports_page,
             self.settings_page,
+            self.cards_page,
         ]
         for page in self.pages:
             self.stack.addWidget(page)
+
+        self.dashboard_page.add_expense_requested.connect(self.expenses_page.add_expense)
 
         self.balances_page.record_settlement_requested.connect(
             lambda: self.go_to_page(3)

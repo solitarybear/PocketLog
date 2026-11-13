@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import os
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS participants (
@@ -82,7 +84,11 @@ class Database:
         self.conn.execute("PRAGMA busy_timeout = 5000")
         if self.path != ":memory:":
             self.conn.execute("PRAGMA journal_mode = WAL")
-        self._migrate()
+        try:
+            self._migrate()
+        except Exception:
+            self.conn.close()
+            raise
 
     def _migrate(self) -> None:
         version = int(self.conn.execute("PRAGMA user_version").fetchone()[0])
@@ -93,7 +99,25 @@ class Database:
         if version < 1:
             with self.transaction() as conn:
                 conn.executescript(SCHEMA)
-                conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                conn.execute("PRAGMA user_version = 1")
+        if version < 2:
+            if version == 1 and self.path != ":memory:":
+                self.backup(f"{self.path}.pre-v2-{datetime.now():%Y%m%d-%H%M%S-%f}.db")
+            with self.transaction() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute("CREATE TABLE credit_cards (id INTEGER PRIMARY KEY, "
+                             "name TEXT NOT NULL CHECK(length(trim(name)) > 0), "
+                             "active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)))")
+                conn.execute("CREATE UNIQUE INDEX idx_cards_name ON credit_cards(lower(name))")
+                conn.execute("ALTER TABLE expenses ADD COLUMN credit_card_id INTEGER "
+                             "REFERENCES credit_cards(id) ON DELETE RESTRICT")
+                conn.execute("CREATE INDEX idx_expenses_card ON expenses(credit_card_id)")
+                conn.execute("CREATE TABLE card_payments (id INTEGER PRIMARY KEY, "
+                             "credit_card_id INTEGER NOT NULL REFERENCES credit_cards(id) ON DELETE RESTRICT, "
+                             "amount_paise INTEGER NOT NULL CHECK(amount_paise > 0), "
+                             "payment_date TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '')")
+                conn.execute("CREATE INDEX idx_card_payments_card ON card_payments(credit_card_id)")
+                conn.execute("PRAGMA user_version = 2")
 
     @contextmanager
     def transaction(self):
@@ -105,6 +129,21 @@ class Database:
             raise
         else:
             self.conn.commit()
+
+    def backup(self, destination: str | Path) -> None:
+        """Create a consistent snapshot, including committed WAL data, without overwriting."""
+        destination = Path(destination).expanduser()
+        fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+        try:
+            target = sqlite3.connect(destination)
+            try:
+                self.conn.backup(target)
+            finally:
+                target.close()
+        except Exception:
+            destination.unlink(missing_ok=True)
+            raise
 
     def close(self) -> None:
         self.conn.close()

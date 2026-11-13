@@ -38,7 +38,7 @@ def test_main_window_builds_all_pages(qapp, db, participants, settings):
     )
     window = MainWindow(db, settings)
     try:
-        assert window.stack.count() == 6
+        assert window.stack.count() == 7
         window.go_to_page(0)
         assert window.stack.currentIndex() == 0
         assert window.dashboard_page.recent_table.rowCount() == 1
@@ -182,3 +182,45 @@ def test_new_expense_dialog_excludes_inactive_participants(qapp, db, participant
     assert participants["Bob"] not in dialog._rows
     assert participants["Alice"] in dialog._rows
     dialog.close()
+
+
+def test_credit_card_expense_repayment_and_archived_edit(qapp, db, participants, settings):
+    window = MainWindow(db, settings)
+    s = window.service
+    cards = window.settings_page.card_settings
+    cards.name_edit.setText('Travel card')
+    cards.add_card()
+    card_id = s.cards.list()[0]['id']
+    dialog = ExpenseDialog(s, s.participants.list_all())
+    assert dialog.payment_combo.currentData() is None
+    dialog.description_edit.setText('Card dinner')
+    dialog.amount_edit.setText('400')
+    dialog._select_all()
+    dialog.payment_combo.setCurrentIndex(dialog.payment_combo.findData(card_id))
+    dialog._save()
+    assert dialog.saved
+    expense = s.expenses.get(1)
+    assert expense.credit_card_id == card_id
+    window.bus.changed.emit()
+    window.go_to_page(6)
+    payment = window.cards_page
+    payment.amount_edit.setText('100')
+    payment.save_payment()
+    assert payment.history_table.rowCount() == 1
+    assert '300.00' in payment.cards_table.item(0, 3).text()
+    window.go_to_page(1)
+    assert window.expenses_page.table.item(0, 4).text() == 'Alice, Bob, Carol, Dinesh'
+    assert window.expenses_page.table.item(0, 5).text() == 'Travel card'
+    window.go_to_page(4)
+    assert window.reports_page.payment_table.item(0, 2).text() == '₹400.00'
+    s.cards.set_active(card_id, False)
+    new = ExpenseDialog(s, s.participants.list_all())
+    assert new.payment_combo.findData(card_id) == -1
+    edit = ExpenseDialog(s, s.participants.list_all(), expense)
+    assert edit.payment_combo.currentData() == card_id
+    edit._save()
+    assert edit.saved
+    assert s.expenses.get(1).credit_card_id == card_id
+    assert edit.date_edit.calendarWidget().minimumWidth() >= 400
+    for widget in (dialog, new, edit, window):
+        widget.close()

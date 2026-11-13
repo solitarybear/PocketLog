@@ -5,6 +5,7 @@ from datetime import date, timedelta
 
 from .balances import build_balance_rows, minimal_transfers
 from .db import Database
+from .cards import CardRepository
 from .errors import ValidationError
 from .expenses import ExpenseRepository
 from .models import (
@@ -88,6 +89,7 @@ class ReportService:
 
     def __init__(self, db: Database):
         self.db = db
+        self.cards = CardRepository(db)
         self.participants = ParticipantRepository(db)
         self.expenses = ExpenseRepository(db)
         self.settlements = SettlementRepository(db)

@@ -48,7 +48,7 @@ class ExpensesPage(QWidget):
 
         header, _ = page_header(
             "Expenses",
-            "Record, search and edit shared expenses. Amounts are stored in integer paise.",
+            "Your shared spending, with everyone involved and how you paid.",
         )
         header_row = QHBoxLayout()
         header_row.addWidget(header, 1)
@@ -72,7 +72,7 @@ class ExpensesPage(QWidget):
         search_row = QHBoxLayout()
         search_row.setSpacing(8)
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("Search description, notes or payer…")
+        self.search_edit.setPlaceholderText("Search description, notes or participant…")
         self.search_edit.setClearButtonEnabled(True)
         self.sort_combo = QComboBox()
         for key in SORT_OPTIONS:
@@ -85,15 +85,17 @@ class ExpensesPage(QWidget):
         self.table = QTableWidget()
         configure_table(
             self.table,
-            ["Date", "Description", "Amount", "Paid by", "Split", "Notes"],
+            ["Date", "Description", "Amount", "Paid by", "Shared with", "Payment method"],
         )
         header_view = self.table.horizontalHeader()
         header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         header_view.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         header_view.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        header_view.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        header_view.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        header_view.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
+        header_view.resizeSection(4, 180)
+        header_view.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
+        header_view.resizeSection(5, 170)
         layout.addWidget(self.table, 1)
 
         self.footer = QLabel("")
@@ -141,7 +143,7 @@ class ExpensesPage(QWidget):
                 1,
                 make_item(
                     expense.description,
-                    tooltip=expense.notes or expense.description,
+                    tooltip=f"{expense.description} · {expense.split_type.title()} split\n{expense.notes}",
                 ),
             )
             self.table.setItem(row, 2, money_item(expense.amount_paise))
@@ -149,12 +151,12 @@ class ExpensesPage(QWidget):
             self.table.setItem(
                 row,
                 4,
-                make_item("Equal" if expense.split_type == "equal" else "Custom"),
+                make_item(expense.participant_names, tooltip=expense.participant_names),
             )
             self.table.setItem(
                 row,
                 5,
-                make_item(expense.notes, tooltip=expense.notes or None),
+                make_item(expense.payment_name, tooltip=expense.payment_name),
             )
         self.footer.setText(
             f"{len(expenses)} expense{'s' if len(expenses) != 1 else ''} · "

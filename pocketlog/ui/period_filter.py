@@ -26,6 +26,7 @@ from ..reports import (
     default_custom_range,
     resolve_period,
 )
+from .widgets import configure_date_edit
 from .widgets import fill_participant_combo
 
 MONTH_NAMES = [
@@ -75,14 +76,13 @@ class PeriodFilterWidget(QFrame):
         self.year_spin = QSpinBox()
         self.year_spin.setRange(2000, 2100)
         self.year_spin.setValue(today.year)
-        self.year_spin.setFixedWidth(82)
+        self.year_spin.setFixedWidth(110)
 
         start_default, end_default = default_custom_range(today)
         self.start_edit = QDateEdit(QDate(start_default.year, start_default.month, start_default.day))
         self.end_edit = QDateEdit(QDate(end_default.year, end_default.month, end_default.day))
         for edit in (self.start_edit, self.end_edit):
-            edit.setCalendarPopup(True)
-            edit.setDisplayFormat("dd MMM yyyy")
+            configure_date_edit(edit)
 
         self.participant_combo = QComboBox()
         if show_all_participants:

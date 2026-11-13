@@ -1,3 +1,21 @@
+# Update — 13 November 2026
+
+Implemented the active items in `plans.md` as v2.1.0. The original repository,
+including its tests, scripts, documentation and all application layers, was
+reviewed. Daily Score Tracker's GTK/libadwaita layout informed the larger cards
+and spacing; PocketLog retains its existing PySide6 architecture and dependencies.
+
+Validation: 64 automated tests, including schema upgrade/reopen/rollback, WAL-aware
+backup integrity, no-overwrite backup behavior, card repayment accounting,
+archive/edit behavior, and UI expense/repayment round trips. Rendered previews
+were inspected in light and dark themes with synthetic data. The user's live
+database was not opened or modified during development. A native desktop
+walkthrough and bank-statement reconciliation remain user checks.
+
+The full original development history follows.
+
+---
+
 # PocketLog Development Log
 
 Last updated: 19 October 2026

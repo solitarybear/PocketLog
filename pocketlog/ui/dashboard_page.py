@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
+    QPushButton,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -32,6 +34,8 @@ from .widgets import (
 
 
 class DashboardPage(QWidget):
+    add_expense_requested = Signal()
+
     def __init__(self, service: ReportService, bus: DataBus, parent=None):
         super().__init__(parent)
         self.service = service
@@ -47,7 +51,13 @@ class DashboardPage(QWidget):
             "Dashboard",
             "A quick view of spending, balances and recent activity for the selected period.",
         )
-        layout.addWidget(header)
+        header_row = QHBoxLayout()
+        header_row.addWidget(header, 1)
+        add_button = QPushButton("+  Add expense")
+        add_button.setObjectName("primary")
+        add_button.clicked.connect(self.add_expense_requested.emit)
+        header_row.addWidget(add_button)
+        layout.addLayout(header_row)
 
         self.filter = PeriodFilterWidget(service.participants.list_all())
         self.filter.applied.connect(self.refresh)
@@ -70,8 +80,12 @@ class DashboardPage(QWidget):
         for card in (total_card, count_card, receive_card, pay_card):
             stats.addWidget(card, 1)
         layout.addLayout(stats)
+        self.payment_summary = QLabel()
+        self.payment_summary.setObjectName("sectionTitle")
+        self.payment_summary.setWordWrap(True)
+        layout.addWidget(self.payment_summary)
 
-        middle = QHBoxLayout()
+        middle = QVBoxLayout()
         middle.setSpacing(12)
 
         summary_card, summary_layout = card_with_layout()
@@ -140,6 +154,9 @@ class DashboardPage(QWidget):
         report = self.service.period_report(period, participant_id=participant_id)
         self._last_report = report
 
+        savings = sum(e.amount_paise for e in report.expenses if e.credit_card_id is None)
+        credit = report.total_paise - savings
+        self.payment_summary.setText(f"Savings account  {format_inr(savings)}   ·   Credit cards  {format_inr(credit)}")
         self.total_value.setText(format_inr(report.total_paise))
         self.total_hint.setText(period.label)
         self.count_value.setText(str(report.expense_count))

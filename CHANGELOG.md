@@ -1,3 +1,16 @@
+# v2.1.0 — 13 November 2026
+
+- Added credit-card management, payment methods, card balances and repayments
+  that do not count twice as spending or alter participant debts.
+- Added payment-method summaries and per-card filtered spending reports.
+- Added participant names and participant-name search to expense lists.
+- Enlarged typography, amount fields, table rows and calendar popups; added
+  Today/Yesterday shortcuts and a scrollable expense form with fixed actions.
+- Added dashboard expense entry and live database backups in Settings.
+- Upgrades preserve existing data and create a pre-upgrade database backup.
+- Added regression coverage for migration rollback, payment accounting, backup
+  integrity, archived cards and the complete expense/repayment UI workflow.
+
 # Changelog
 
 All notable changes to PocketLog are documented here.

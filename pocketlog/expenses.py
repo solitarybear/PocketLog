@@ -67,15 +67,16 @@ class ExpenseRepository:
         shares: dict[int, int],
         notes: str = "",
         split_type: str = "equal",
+        credit_card_id: int | None = None,
     ) -> int:
         values = self._prepare(
-            description, amount_paise, expense_date, payer_id, shares, notes, split_type
+            description, amount_paise, expense_date, payer_id, shares, notes, split_type, credit_card_id
         )
         with self.db.transaction() as conn:
             cursor = conn.execute(
                 "INSERT INTO expenses "
-                "(description, amount_paise, expense_date, payer_id, notes, split_type) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "(description, amount_paise, expense_date, payer_id, notes, split_type, credit_card_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     values["description"],
                     values["amount_paise"],
@@ -83,6 +84,7 @@ class ExpenseRepository:
                     values["payer_id"],
                     values["notes"],
                     values["split_type"],
+                    values["credit_card_id"],
                 ),
             )
             expense_id = int(cursor.lastrowid)
@@ -106,15 +108,17 @@ class ExpenseRepository:
         shares: dict[int, int],
         notes: str = "",
         split_type: str = "equal",
+        credit_card_id: int | None = None,
     ) -> None:
-        self.get(expense_id)
+        existing = self.get(expense_id)
         values = self._prepare(
-            description, amount_paise, expense_date, payer_id, shares, notes, split_type
+            description, amount_paise, expense_date, payer_id, shares, notes, split_type, credit_card_id,
+            allowed_archived_card=existing.credit_card_id,
         )
         with self.db.transaction() as conn:
             conn.execute(
                 "UPDATE expenses SET description = ?, amount_paise = ?, "
-                "expense_date = ?, payer_id = ?, notes = ?, split_type = ?, "
+                "expense_date = ?, payer_id = ?, notes = ?, split_type = ?, credit_card_id = ?, "
                 "updated_at = datetime('now') WHERE id = ?",
                 (
                     values["description"],
@@ -123,6 +127,7 @@ class ExpenseRepository:
                     values["payer_id"],
                     values["notes"],
                     values["split_type"],
+                    values["credit_card_id"],
                     expense_id,
                 ),
             )
@@ -147,8 +152,10 @@ class ExpenseRepository:
     def get(self, expense_id: int) -> Expense:
         row = self.db.conn.execute(
             "SELECT e.id, e.description, e.amount_paise, e.expense_date, "
-            "e.payer_id, e.notes, e.split_type, p.name AS payer_name "
+            "e.payer_id, e.notes, e.split_type, e.credit_card_id, p.name AS payer_name, "
+            "COALESCE(c.name, 'Savings account') AS payment_name "
             "FROM expenses e JOIN participants p ON p.id = e.payer_id "
+            "LEFT JOIN credit_cards c ON c.id = e.credit_card_id "
             "WHERE e.id = ?",
             (expense_id,),
         ).fetchone()
@@ -169,6 +176,8 @@ class ExpenseRepository:
             payer_name=row["payer_name"],
             notes=row["notes"],
             split_type=row["split_type"],
+            credit_card_id=row["credit_card_id"],
+            payment_name=row["payment_name"],
             shares=tuple(
                 Share(r["participant_id"], r["name"], r["share_paise"])
                 for r in share_rows
@@ -203,9 +212,11 @@ class ExpenseRepository:
         if search and search.strip():
             term = f"%{search.strip()}%"
             clauses.append(
-                "(e.description LIKE ? OR e.notes LIKE ? OR p.name LIKE ?)"
+                "(e.description LIKE ? OR e.notes LIKE ? OR p.name LIKE ? OR EXISTS ("
+                "SELECT 1 FROM expense_shares ss JOIN participants sp ON sp.id = ss.participant_id "
+                "WHERE ss.expense_id = e.id AND sp.name LIKE ?))"
             )
-            params.extend([term, term, term])
+            params.extend([term, term, term, term])
         where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         order_sql = SORT_OPTIONS.get(sort, SORT_OPTIONS["date_desc"])
         limit_sql = ""
@@ -214,10 +225,15 @@ class ExpenseRepository:
             params.append(int(limit))
         rows = self.db.conn.execute(
             "SELECT e.id, e.description, e.amount_paise, e.expense_date, "
-            "e.payer_id, e.notes, e.split_type, p.name AS payer_name, "
+            "e.payer_id, e.notes, e.split_type, e.credit_card_id, p.name AS payer_name, "
+            "COALESCE(c.name, 'Savings account') AS payment_name, "
+            "(SELECT group_concat(name, ', ') FROM (SELECT sp.name FROM expense_shares ss "
+            "JOIN participants sp ON sp.id = ss.participant_id WHERE ss.expense_id = e.id "
+            "ORDER BY lower(sp.name))) AS participant_names, "
             "(SELECT COUNT(*) FROM expense_shares s WHERE s.expense_id = e.id) "
             "AS shares_count "
-            "FROM expenses e JOIN participants p ON p.id = e.payer_id"
+            "FROM expenses e JOIN participants p ON p.id = e.payer_id "
+            "LEFT JOIN credit_cards c ON c.id = e.credit_card_id"
             f"{where_sql} ORDER BY {order_sql}{limit_sql}",
             params,
         ).fetchall()
@@ -232,6 +248,9 @@ class ExpenseRepository:
                 notes=r["notes"],
                 split_type=r["split_type"],
                 shares_count=r["shares_count"],
+                participant_names=r["participant_names"] or "",
+                credit_card_id=r["credit_card_id"],
+                payment_name=r["payment_name"],
             )
             for r in rows
         ]
@@ -284,7 +303,15 @@ class ExpenseRepository:
         shares: dict[int, int],
         notes: str,
         split_type: str,
+        credit_card_id: int | None,
+        allowed_archived_card: int | None = None,
     ) -> dict:
+        if credit_card_id is not None:
+            if type(credit_card_id) is not int:
+                raise ValidationError("Choose a valid credit card.")
+            card = self.db.conn.execute("SELECT active FROM credit_cards WHERE id = ?", (credit_card_id,)).fetchone()
+            if card is None or (not card["active"] and credit_card_id != allowed_archived_card):
+                raise ValidationError("Choose an active credit card.")
         clean_description = " ".join(str(description).split())
         if not clean_description:
             raise ValidationError("Description cannot be empty.")
@@ -293,7 +320,7 @@ class ExpenseRepository:
         if (
             not isinstance(amount_paise, int)
             or isinstance(amount_paise, bool)
-            or amount_paise <= 0
+            or not 0 < amount_paise <= 2**63 - 1
         ):
             raise ValidationError("Amount must be greater than zero.")
         if split_type not in ("equal", "custom"):
@@ -328,4 +355,5 @@ class ExpenseRepository:
             "notes": str(notes or "").strip()[:2000],
             "split_type": split_type,
             "shares": normalized_shares,
+            "credit_card_id": credit_card_id,
         }

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from ..money import format_inr
 from ..reports import ReportService
+from .widgets import configure_date_edit
 from .widgets import (
     DataBus,
     card_with_layout,
@@ -52,8 +53,7 @@ class BalancesPage(QWidget):
         controls_row.setSpacing(8)
         controls_row.addWidget(QLabel("Balances as of"))
         self.date_edit = QDateEdit(QDate.currentDate())
-        self.date_edit.setCalendarPopup(True)
-        self.date_edit.setDisplayFormat("dd MMM yyyy")
+        configure_date_edit(self.date_edit)
         self.all_time_check = QCheckBox("All time")
         self.all_time_check.setChecked(True)
         self.refresh_button = QPushButton("Refresh")

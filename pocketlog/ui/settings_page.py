@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import sqlite3
+from datetime import datetime
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
+    QFileDialog,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -17,6 +21,7 @@ from PySide6.QtWidgets import (
 from ..errors import ValidationError
 from ..money import format_inr
 from ..reports import ReportService
+from .cards_page import CardSettings
 from .widgets import (
     DataBus,
     card_with_layout,
@@ -100,6 +105,11 @@ class SettingsPage(QWidget):
         people_layout.addLayout(actions)
         layout.addWidget(people_card)
 
+        cards_card, cards_layout = card_with_layout((18, 16, 18, 16))
+        self.card_settings = CardSettings(service, bus)
+        cards_layout.addWidget(self.card_settings)
+        layout.addWidget(cards_card)
+
         appearance_card, appearance_layout = card_with_layout((18, 16, 18, 16))
         appearance_layout.addWidget(section_title("Appearance"))
         theme_row = QHBoxLayout()
@@ -161,12 +171,15 @@ class SettingsPage(QWidget):
         path_label.setWordWrap(True)
         data_layout.addWidget(path_label)
         backup_note = QLabel(
-            "To back up your data, close the app and copy this file. "
-            "The database uses foreign keys and transactions to protect related records."
+            "Create a backup while the app is open. Choose a new filename; existing backups are never overwritten."
         )
         backup_note.setObjectName("muted")
         backup_note.setWordWrap(True)
         data_layout.addWidget(backup_note)
+        backup_button = QPushButton("Save database backup…")
+        backup_button.setObjectName("secondary")
+        backup_button.clicked.connect(self.save_backup)
+        data_layout.addWidget(backup_button)
         layout.addWidget(data_card)
         layout.addStretch(1)
 
@@ -365,3 +378,14 @@ class SettingsPage(QWidget):
             QMessageBox.warning(self, "Cannot update participant", str(exc))
             return
         self.bus.changed.emit()
+
+    def save_backup(self) -> None:
+        filename, _ = QFileDialog.getSaveFileName(self, "Save database backup", f"pocketlog-{datetime.now():%Y%m%d-%H%M%S}.db", "SQLite database (*.db)")
+        if not filename:
+            return
+        try:
+            self.service.db.backup(filename)
+        except (OSError, sqlite3.Error) as exc:
+            QMessageBox.warning(self, "Cannot save backup", str(exc))
+            return
+        QMessageBox.information(self, "Backup saved", "Your expenses, participants, cards and repayments have been backed up.")
