@@ -13,6 +13,8 @@ def _clear_overrides(monkeypatch) -> None:
         "HISAAB_DATA_DIR",
     ):
         monkeypatch.delenv(key, raising=False)
+    # These tests describe the Linux layout; Windows has its own test below.
+    monkeypatch.setattr("pocketlog.config.sys.platform", "linux")
 
 
 def test_default_paths_use_pocketlog(monkeypatch, tmp_path):
