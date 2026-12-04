@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 from pathlib import Path
 
 from . import APP_NAME
@@ -10,7 +11,15 @@ LEGACY_APP_DIR = "hisaab"
 LEGACY_DB_NAME = "hisaab.db"
 
 
+def is_windows() -> bool:
+    return sys.platform == "win32"
+
+
 def _base_data_dir() -> Path:
+    """Per-user data root: %APPDATA% on Windows, XDG data home elsewhere."""
+    if is_windows():
+        appdata = os.environ.get("APPDATA")
+        return Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
     xdg = os.environ.get("XDG_DATA_HOME")
     return Path(xdg).expanduser() if xdg else Path.home() / ".local" / "share"
 
@@ -22,7 +31,8 @@ def data_dir() -> Path:
     )
     if override:
         return Path(override).expanduser()
-    return _base_data_dir() / APP_NAME.lower()
+    # Windows apps conventionally use their display name (%APPDATA%\\PocketLog).
+    return _base_data_dir() / (APP_NAME if is_windows() else APP_NAME.lower())
 
 
 def database_path() -> Path:

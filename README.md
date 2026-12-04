@@ -1,11 +1,28 @@
 # PocketLog
 
-PocketLog is a local, offline expense-sharing desktop application for Ubuntu. It is
-built with Python 3, PySide6 (Qt) and SQLite, and is designed for a group of
-people who share expenses and want to know who owes whom.
+PocketLog is a local, offline expense-sharing desktop application for **Ubuntu
+(Linux) and Windows**. It is built with Python 3, PySide6 (Qt) and SQLite, and
+is designed for a group of people who share expenses and want to know who owes
+whom.
 
 There is no account, no cloud service and no network access. Everything is
-stored in one SQLite database under your home directory.
+stored in one SQLite database in your user folder.
+
+## Quick start: download and run (no Python needed)
+
+Open the [Releases page](https://github.com/solitarybear/PocketLog/releases) and
+download the file for your system from the latest release:
+
+| System | File | How to start |
+| --- | --- | --- |
+| Windows 10/11 (64-bit) | `PocketLog-Setup-<version>.exe` | Run it, click through the installer, then open **PocketLog** from the Start menu or desktop. No administrator rights needed. |
+| Windows, no install | `PocketLog-<version>-windows-portable.zip` | Extract the zip and double-click `PocketLog\PocketLog.exe`. |
+| Ubuntu / Linux (x86-64) | `PocketLog-<version>-linux-x86_64.tar.gz` | `tar -xzf PocketLog-*-linux-x86_64.tar.gz` then `./PocketLog/PocketLog`. |
+
+Windows may show a blue **"Windows protected your PC"** SmartScreen message
+because the app is not code-signed. Click **More info → Run anyway**.
+
+Prefer running from the source code instead? See *Installation from source* below.
 
 ## Features
 
@@ -97,13 +114,26 @@ open the upgraded database; its pre-upgrade backup remains compatible.
 Databases upgrade to schema version 3 automatically; a `*.pre-v3-<timestamp>.db`
 backup is saved beside a version-2 database first.
 
-## Requirements
+## Requirements (running from source)
 
-- Ubuntu (or another Linux desktop) with Python 3.10+ (tested with Python 3.12).
-- A graphical session (X11 or Wayland).
-- No sudo is required and system Python is not modified.
+- Ubuntu (or another Linux desktop) or Windows 10/11, with Python 3.10+
+  (tested with Python 3.12).
+- A graphical session (X11 or Wayland on Linux).
+- No sudo/administrator rights are required and system Python is not modified.
 
-## Installation
+## Installation from source on Windows
+
+1. Install Python 3.12 from https://www.python.org/downloads/ and tick
+   **"Add python.exe to PATH"** during setup.
+2. Download this repository (**Code → Download ZIP**, then extract it) or clone
+   it with `git clone https://github.com/solitarybear/PocketLog.git`.
+3. Double-click **`run.bat`** in the project folder. The first run creates a
+   `.venv` folder and installs PySide6 (needs internet once); later runs start
+   straight away and work offline.
+
+To build your own installer on Windows, see `packaging/windows/build.ps1`.
+
+## Installation from source on Ubuntu
 
 Open a terminal in this project directory and run:
 
@@ -169,6 +199,21 @@ The launcher stores the project path, so rerun the installer if the folder moves
 3. Check **Balances** to see net balances and suggested payments.
 4. When someone actually pays another person, record it in **Settlements**.
 
+## Releasing a new version (maintainers)
+
+GitHub Actions (`.github/workflows/build.yml`) runs the tests on Ubuntu and
+Windows for every push and builds the Windows installer, Windows portable zip and
+Linux archive; they can be downloaded from each run's **Artifacts**. To publish
+them for everyone, update `__version__` in `pocketlog/__init__.py` and
+`CHANGELOG.md`, then push a matching tag:
+
+```bash
+git tag v2.2.0
+git push origin v2.2.0
+```
+
+The workflow then creates a GitHub Release with the three downloads attached.
+
 ## Running the tests
 
 ```bash
@@ -192,8 +237,12 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q
 Default location:
 
 ```
-~/.local/share/pocketlog/pocketlog.db
+Linux:    ~/.local/share/pocketlog/pocketlog.db
+Windows:  %APPDATA%\PocketLog\pocketlog.db   (e.g. C:\Users\you\AppData\Roaming\PocketLog)
 ```
+
+Uninstalling on Windows keeps this folder, so your expenses are safe when you
+reinstall or upgrade.
 
 This follows the XDG data directory convention. If `XDG_DATA_HOME` is set, the
 database is placed under `$XDG_DATA_HOME/pocketlog/`.
@@ -258,6 +307,14 @@ tests/
   test_config.py       data paths and legacy database migration
   test_ui.py
   test_ordering_and_sections.py  participant order, per-person net, sections
+packaging/
+  pocketlog.spec       PyInstaller recipe for the standalone Windows/Linux app
+  launcher.py          entry script used by PyInstaller
+  make_icon.py         regenerates pocketlog.ico from the SVG icon
+  windows/pocketlog.iss  Inno Setup installer script
+  windows/build.ps1    one-command Windows build (tests, exe, zip, installer)
+.github/workflows/build.yml  tests on Ubuntu + Windows, builds and releases apps
+run.bat                Windows launcher (from source)
 docs/
   DEVELOPMENT_LOG.md   build history, fixes and remaining tasks
   architecture.md      layers, data flow and design decisions

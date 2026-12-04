@@ -58,3 +58,11 @@ def test_migrate_does_not_overwrite_existing_database(monkeypatch, tmp_path):
 
     assert migrate_legacy_data() is None
     assert target.read_bytes() == b"current"
+
+
+def test_windows_uses_appdata(monkeypatch, tmp_path):
+    _clear_overrides(monkeypatch)
+    monkeypatch.setattr("pocketlog.config.sys.platform", "win32")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    assert data_dir() == tmp_path / "PocketLog"
+    assert database_path() == tmp_path / "PocketLog" / "pocketlog.db"

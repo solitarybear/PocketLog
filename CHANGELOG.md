@@ -1,5 +1,10 @@
 # v2.2.0 — 5 December 2026
 
+- Windows support: data in `%APPDATA%\PocketLog`, Windows font and taskbar
+  icon, `run.bat` launcher, a standalone `.exe` (PyInstaller) and an installer
+  (Inno Setup). GitHub Actions tests on Ubuntu and Windows and publishes
+  Windows and Linux downloads for tagged releases.
+
 - Expenses (and the Reports expense list) show a "<name> net" column when a
   participant is selected: green + when they paid more than their share, red −
   when someone else paid for them, plus the period total in the footer.

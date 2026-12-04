@@ -55,7 +55,7 @@ def stylesheet(theme: str = "light") -> str:
     c = DARK if theme == "dark" else LIGHT
     return f"""
     * {{
-        font-family: "Ubuntu", "Cantarell", "Noto Sans", "DejaVu Sans", sans-serif;
+        font-family: "Ubuntu", "Segoe UI", "Cantarell", "Noto Sans", "DejaVu Sans", sans-serif;
         font-size: 11pt;
         color: {c["text"]};
     }}
