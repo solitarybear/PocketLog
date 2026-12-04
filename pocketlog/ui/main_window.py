@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from .. import APP_NAME, __version__
 from ..db import Database
+from ..participants import ORDER_ALPHABETICAL, ORDER_MODES
 from ..reports import ReportService
 from .balances_page import BalancesPage
 from .cards_page import CardsPage
@@ -23,6 +24,7 @@ from .dashboard_page import DashboardPage
 from .expenses_page import ExpensesPage
 from .reports_page import ReportsPage
 from .settings_page import SettingsPage
+from .sections import CollapsibleSection, SectionStateStore
 from .settlements_page import SettlementsPage
 from .theme import stylesheet
 from .widgets import DataBus
@@ -66,6 +68,9 @@ class MainWindow(QMainWindow):
             payer_id = None
         self.default_payer_mode = payer_mode
         self.default_payer_id = payer_id
+        order = self.qsettings.value("participant_order", ORDER_ALPHABETICAL)
+        self.participant_order = order if order in ORDER_MODES else ORDER_ALPHABETICAL
+        self.section_store = SectionStateStore(self.qsettings, self)
 
         self.setWindowTitle(f"{APP_NAME} — Expense Sharing")
         self.setMinimumSize(1040, 700)
@@ -151,6 +156,8 @@ class MainWindow(QMainWindow):
             current_theme=self.theme,
             default_payer_mode=self.default_payer_mode,
             default_payer_id=self.default_payer_id,
+            participant_order=self.participant_order,
+            section_layout=self.section_store.policy,
         )
         self.cards_page = CardsPage(self.service, self.bus)
         self.pages = [
@@ -177,6 +184,10 @@ class MainWindow(QMainWindow):
         self.expenses_page.set_default_payer(
             self.default_payer_mode, self.default_payer_id
         )
+        self.expenses_page.set_participant_order(self.participant_order)
+        self.settings_page.participant_order_changed.connect(self._set_participant_order)
+        self.settings_page.section_layout_changed.connect(self.section_store.set_policy)
+        self.section_store.attach(self.stack.findChildren(CollapsibleSection))
         self.bus.changed.connect(self._refresh_visible_page)
 
         self.apply_theme()
@@ -216,6 +227,13 @@ class MainWindow(QMainWindow):
         else:
             self.qsettings.setValue("default_payer_id", participant_id)
         self.expenses_page.set_default_payer(mode, participant_id)
+
+    def _set_participant_order(self, mode: str) -> None:
+        if mode not in ORDER_MODES:
+            return
+        self.participant_order = mode
+        self.qsettings.setValue("participant_order", mode)
+        self.expenses_page.set_participant_order(mode)
 
     def set_theme(self, theme: str) -> None:
         if theme not in ("light", "dark"):

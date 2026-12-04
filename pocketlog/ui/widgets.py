@@ -29,6 +29,62 @@ class DataBus(QObject):
     changed = Signal()
 
 
+class ReorderTable(QTableWidget):
+    """Table whose rows can be dragged into a new order.
+
+    Rows are not moved in place; ``reordered`` reports the new id order (from
+    column 0's user data) and the owner saves it and refreshes the table.
+    """
+
+    reordered = Signal(list)
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setDropIndicatorShown(True)
+        self.set_reorder_enabled(False)
+
+    def set_reorder_enabled(self, enabled: bool) -> None:
+        self.setDragEnabled(enabled)
+        self.setAcceptDrops(enabled)
+        self.viewport().setAcceptDrops(enabled)
+
+    def row_ids(self) -> list:
+        return [row_id(self, row) for row in range(self.rowCount())]
+
+    def move_row(self, source: int, target: int) -> None:
+        """Move ``source`` so it ends up before the row currently at ``target``."""
+        ids = self.row_ids()
+        if not 0 <= source < len(ids):
+            return
+        target = max(0, min(target, len(ids)))
+        moved = ids.pop(source)
+        if target > source:
+            target -= 1
+        ids.insert(target, moved)
+        if ids != self.row_ids():
+            self.reordered.emit(ids)
+
+    def dropEvent(self, event) -> None:
+        if event.source() is not self or not self.dragEnabled():
+            event.ignore()
+            return
+        source = selected_row(self)
+        pos = event.position().toPoint()
+        target = self.rowAt(pos.y())
+        if target < 0:
+            target = self.rowCount()
+        elif self.dropIndicatorPosition() == QAbstractItemView.DropIndicatorPosition.BelowItem:
+            target += 1
+        # Ignore the default move so Qt does not delete the dragged row; the
+        # owner rebuilds the table from the saved order instead.
+        event.setDropAction(Qt.DropAction.IgnoreAction)
+        event.accept()
+        if source is not None:
+            self.move_row(source, target)
+
+
 class Card(QFrame):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -128,6 +184,24 @@ def money_item(paise: int, show_sign: bool = False) -> QTableWidgetItem:
         align_right=True,
         color=color,
         bold=True,
+    )
+
+
+def participant_net_item(net_paise: int, paid_paise: int, share_paise: int, name: str) -> QTableWidgetItem:
+    """Signed amount for one participant: green + when they paid more than
+    their share (others owe them), red − when someone else paid for them."""
+    if net_paise > 0:
+        color, meaning = POSITIVE, f"{name} is owed this amount"
+    elif net_paise < 0:
+        color, meaning = NEGATIVE, f"{name} owes this amount"
+    else:
+        color, meaning = None, f"{name} is even on this expense"
+    return make_item(
+        format_inr(net_paise, show_sign=True),
+        align_right=True,
+        color=color,
+        bold=True,
+        tooltip=f"{meaning}\nPaid {format_inr(paid_paise)} · Own share {format_inr(share_paise)}",
     )
 
 

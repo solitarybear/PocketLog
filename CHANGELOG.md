@@ -1,3 +1,16 @@
+# v2.2.0 — 5 December 2026
+
+- Expenses (and the Reports expense list) show a "<name> net" column when a
+  participant is selected: green + when they paid more than their share, red −
+  when someone else paid for them, plus the period total in the footer.
+- Every table section on Dashboard, Balances, Reports, Credit cards and Settings
+  can collapse to its title and switch between compact and full-length views.
+- New Settings option for how sections open: compact, full length, or as each
+  section was last left.
+- New participant order for the expense form: alphabetical, most used this
+  month, or a custom order arranged by drag and drop or Move up/Move down.
+- Schema version 3 adds the custom order; upgrades keep a pre-v3 backup.
+
 # v2.1.0 — 13 November 2026
 
 - Added credit-card management, payment methods, card balances and repayments

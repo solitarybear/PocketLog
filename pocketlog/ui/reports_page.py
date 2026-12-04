@@ -14,9 +14,9 @@ from ..errors import ValidationError
 from ..money import format_inr
 from ..reports import ReportService
 from .period_filter import PeriodFilterWidget
+from .sections import collapsible_section
 from .widgets import (
     DataBus,
-    card_with_layout,
     clear_table,
     configure_table,
     display_date,
@@ -25,7 +25,7 @@ from .widgets import (
     make_scroll_page,
     money_item,
     page_header,
-    section_title,
+    participant_net_item,
     stat_card,
 )
 
@@ -73,12 +73,17 @@ class ReportsPage(QWidget):
         self.payment_summary.setObjectName("sectionTitle")
         self.payment_summary.setWordWrap(True)
         layout.addWidget(self.payment_summary)
+        payment_card, payment_layout = collapsible_section("reports.payment", "Spending by payment method")
         self.payment_table = QTableWidget()
         configure_table(self.payment_table, ["Payment method", "Expenses", "Period spending"])
-        layout.addWidget(self.payment_table)
+        payment_layout.addWidget(self.payment_table)
+        payment_card.add_table(self.payment_table)
+        self.payment_empty = empty_label("No spending in this period.")
+        self.payment_empty.setVisible(False)
+        payment_layout.addWidget(self.payment_empty)
+        layout.addWidget(payment_card)
 
-        participants_card, participants_layout = card_with_layout()
-        participants_layout.addWidget(section_title("Participant summary"))
+        participants_card, participants_layout = collapsible_section("reports.summary", "Participant summary")
         note = QLabel(
             "Paid, share and net activity are limited to the selected period. "
             "Opening is the balance before the period starts; closing includes all "
@@ -93,13 +98,13 @@ class ReportsPage(QWidget):
             ["Participant", "Paid (period)", "Share (period)", "Net activity", "Opening", "Closing"],
         )
         participants_layout.addWidget(self.participant_table)
+        participants_card.add_table(self.participant_table)
         self.participant_empty = empty_label("No participants yet. Add people in Settings.")
         self.participant_empty.setVisible(False)
         participants_layout.addWidget(self.participant_empty)
         layout.addWidget(participants_card)
 
-        settle_card, settle_layout = card_with_layout()
-        settle_layout.addWidget(section_title("Settlement suggestions at period end"))
+        settle_card, settle_layout = collapsible_section("reports.owes", "Settlement suggestions at period end")
         settle_hint = QLabel(
             "Group-wide suggested transfers using all balances through the period end."
         )
@@ -108,26 +113,27 @@ class ReportsPage(QWidget):
         self.settle_table = QTableWidget()
         configure_table(self.settle_table, ["From", "To", "Amount"])
         settle_layout.addWidget(self.settle_table)
+        settle_card.add_table(self.settle_table)
         self.settle_empty = empty_label("Everyone is settled up at this date.")
         self.settle_empty.setVisible(False)
         settle_layout.addWidget(self.settle_empty)
         layout.addWidget(settle_card)
 
-        expense_card, expense_layout = card_with_layout()
-        self.expense_title = section_title("Expenses in period")
-        expense_layout.addWidget(self.expense_title)
+        expense_card, expense_layout = collapsible_section("reports.expenses", "Expenses in period")
+        self.expense_title = expense_card.title_label
         self.expense_table = QTableWidget()
         configure_table(
             self.expense_table,
-            ["Date", "Description", "Amount", "Paid by", "Shared with", "Payment method"],
+            ["Date", "Description", "Amount", "Net", "Paid by", "Shared with", "Payment method"],
         )
+        self.expense_table.setColumnHidden(3, True)
         expense_header = self.expense_table.horizontalHeader()
         expense_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        for column in (4, 5):
+        for column in (5, 6):
             expense_header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
             expense_header.resizeSection(column, 170)
-        self.expense_table.setMinimumHeight(230)
         expense_layout.addWidget(self.expense_table)
+        expense_card.add_table(self.expense_table)
         self.expense_empty = empty_label("No expenses match this filter.")
         self.expense_empty.setVisible(False)
         expense_layout.addWidget(self.expense_empty)
@@ -164,6 +170,7 @@ class ReportsPage(QWidget):
             self.payment_table.setItem(row, 1, make_item(str(count)))
             self.payment_table.setItem(row, 2, money_item(total))
         self.payment_table.setVisible(bool(methods))
+        self.payment_empty.setVisible(not methods)
         self.total_value.setText(format_inr(report.total_paise))
         self.total_hint.setText(period.label)
         self.count_value.setText(str(report.expense_count))
@@ -201,8 +208,21 @@ class ReportsPage(QWidget):
         self.settle_table.setVisible(bool(report.suggestions))
         self.settle_empty.setVisible(not report.suggestions)
 
+        person = None
+        if participant_id is not None:
+            try:
+                person = self.service.participants.get(participant_id).name
+            except ValidationError:
+                person = None
+        self.expense_table.setColumnHidden(3, person is None)
+        if person is not None:
+            self.expense_table.setHorizontalHeaderItem(3, make_item(f"{person} net"))
         self.expense_table.setRowCount(len(report.expenses))
         for row_index, expense in enumerate(report.expenses):
+            net = expense.participant_net_paise(participant_id) if person is not None else None
+            if net is not None:
+                share = expense.participant_share_paise or 0
+                self.expense_table.setItem(row_index, 3, participant_net_item(net, net + share, share, person))
             self.expense_table.setItem(
                 row_index, 0, make_item(display_date(expense.expense_date))
             )
@@ -217,15 +237,15 @@ class ReportsPage(QWidget):
             self.expense_table.setItem(
                 row_index, 2, money_item(expense.amount_paise)
             )
-            self.expense_table.setItem(row_index, 3, make_item(expense.payer_name))
+            self.expense_table.setItem(row_index, 4, make_item(expense.payer_name))
             self.expense_table.setItem(
                 row_index,
-                4,
+                5,
                 make_item(expense.participant_names, tooltip=expense.participant_names),
             )
             self.expense_table.setItem(
                 row_index,
-                5,
+                6,
                 make_item(expense.payment_name, tooltip=expense.payment_name),
             )
         self.expense_table.setVisible(bool(report.expenses))

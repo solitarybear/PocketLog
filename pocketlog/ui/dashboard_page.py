@@ -17,9 +17,9 @@ from ..models import PeriodReport
 from ..money import format_inr
 from ..reports import ReportService
 from .period_filter import PeriodFilterWidget
+from .sections import collapsible_section
 from .widgets import (
     DataBus,
-    card_with_layout,
     clear_table,
     configure_table,
     display_date,
@@ -28,7 +28,6 @@ from .widgets import (
     make_scroll_page,
     money_item,
     page_header,
-    section_title,
     stat_card,
 )
 
@@ -88,8 +87,7 @@ class DashboardPage(QWidget):
         middle = QVBoxLayout()
         middle.setSpacing(12)
 
-        summary_card, summary_layout = card_with_layout()
-        summary_layout.addWidget(section_title("Participant summary"))
+        summary_card, summary_layout = collapsible_section("dashboard.summary", "Participant summary")
         self.summary_hint = QLabel(
             "Period amounts cover only the selected dates; opening and closing "
             "balances include earlier history."
@@ -103,13 +101,13 @@ class DashboardPage(QWidget):
             ["Participant", "Paid", "Share", "Net activity", "Opening", "Closing"],
         )
         summary_layout.addWidget(self.summary_table)
+        summary_card.add_table(self.summary_table)
         self.summary_empty = empty_label("No participants yet. Add people in Settings.")
         self.summary_empty.setVisible(False)
         summary_layout.addWidget(self.summary_empty)
-        middle.addWidget(summary_card, 3)
+        middle.addWidget(summary_card)
 
-        settle_card, settle_layout = card_with_layout()
-        settle_layout.addWidget(section_title("Who owes whom"))
+        settle_card, settle_layout = collapsible_section("dashboard.owes", "Who owes whom")
         settle_hint = QLabel(
             "Group-wide suggested payments using all history through the period end."
         )
@@ -119,14 +117,14 @@ class DashboardPage(QWidget):
         self.settle_table = QTableWidget()
         configure_table(self.settle_table, ["From", "To", "Amount"])
         settle_layout.addWidget(self.settle_table)
+        settle_card.add_table(self.settle_table)
         self.settle_empty = empty_label("Everyone is settled up.")
         self.settle_empty.setVisible(False)
         settle_layout.addWidget(self.settle_empty)
-        middle.addWidget(settle_card, 2)
+        middle.addWidget(settle_card)
         layout.addLayout(middle)
 
-        recent_card, recent_layout = card_with_layout()
-        recent_layout.addWidget(section_title("Recent expenses"))
+        recent_card, recent_layout = collapsible_section("dashboard.recent", "Recent expenses")
         self.recent_table = QTableWidget()
         configure_table(self.recent_table, ["Date", "Description", "Amount", "Paid by"])
         recent_header = self.recent_table.horizontalHeader()
@@ -135,6 +133,7 @@ class DashboardPage(QWidget):
         recent_header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         recent_header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         recent_layout.addWidget(self.recent_table)
+        recent_card.add_table(self.recent_table)
         self.recent_empty = empty_label("No expenses recorded for this period.")
         self.recent_empty.setVisible(False)
         recent_layout.addWidget(self.recent_empty)

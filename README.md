@@ -75,6 +75,28 @@ open the upgraded database; its pre-upgrade backup remains compatible.
 - **Settings → Data → Save database backup** creates a consistent backup even
   while the app is open, without overwriting an existing file.
 
+## Sections, participant views and ordering (v2.2)
+
+- **Per-person amounts in Expenses.** Pick a participant in the filter and a
+  *"<name> net"* column appears beside each expense: **green +** when that person
+  paid more than their own share (others owe them), **red −** when someone else
+  paid for them. The footer shows their net for the whole filtered period. The
+  same column appears in the Reports expense list.
+- **Collapsible, full-length sections.** Every table section on Dashboard,
+  Balances, Reports, Credit cards and Settings has a chevron (left) that folds the
+  section to its title, and an arrow button (right) that switches between
+  *compact* (about 5 rows with an inner scrollbar) and *full length* (every row
+  visible, so only the page scrolls).
+- **Settings → Appearance → Sections open as**: always compact, always full
+  length, or *remember how each section was left* between launches.
+- **Settings → Participants → Order in new expenses**: alphabetical, *most used
+  this month* (people in the most expenses this month first; ties use last
+  month, then A–Z), or *custom* — drag names or use **Move up / Move down**. The
+  expense form's **Paid by** list and sharer table follow this order.
+
+Databases upgrade to schema version 3 automatically; a `*.pre-v3-<timestamp>.db`
+backup is saved beside a version-2 database first.
+
 ## Requirements
 
 - Ubuntu (or another Linux desktop) with Python 3.10+ (tested with Python 3.12).
@@ -205,7 +227,7 @@ pocketlog/
   db.py                SQLite connection, schema and transactions
   money.py             integer-paise parsing, INR formatting, split rules
   models.py            dataclasses shared by the layers
-  participants.py      participant repository
+  participants.py      participant repository and display ordering
   expenses.py          expense repository (CRUD, filters, aggregates)
   cards.py             credit-card accounts, tracked spending and repayments
   settlements.py       settlement repository
@@ -223,8 +245,9 @@ pocketlog/
     cards_page.py      card balances, repayment history and card settings
     period_filter.py   reusable date/preset/participant filter
     theme.py           light/dark palettes and shared stylesheet
-    widgets.py         shared cards, tables, formatting helpers
-    assets/            app icon, checkbox checkmark and dropdown chevron
+    widgets.py         shared cards, tables, drag-to-reorder table, formatting helpers
+    sections.py        collapsible compact/full-length sections and their saved state
+    assets/            app icon, checkmark, chevrons and section toggle icons
 tests/
   test_money.py
   test_participants.py
@@ -234,6 +257,7 @@ tests/
   test_cards.py        cards, repayments, schema migration and live backup
   test_config.py       data paths and legacy database migration
   test_ui.py
+  test_ordering_and_sections.py  participant order, per-person net, sections
 docs/
   DEVELOPMENT_LOG.md   build history, fixes and remaining tasks
   architecture.md      layers, data flow and design decisions

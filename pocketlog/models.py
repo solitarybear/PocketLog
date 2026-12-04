@@ -47,6 +47,15 @@ class ExpenseSummary:
     participant_names: str = ""
     credit_card_id: int | None = None
     payment_name: str = "Savings account"
+    # Filled only when the list is filtered to one participant.
+    participant_share_paise: int | None = None
+
+    def participant_net_paise(self, participant_id: int) -> int | None:
+        """Paid minus own share for the filtered participant (positive = owed to them)."""
+        if self.participant_share_paise is None:
+            return None
+        paid = self.amount_paise if self.payer_id == participant_id else 0
+        return paid - self.participant_share_paise
 
 
 @dataclass(frozen=True)

@@ -223,10 +223,19 @@ class ExpenseRepository:
         if limit is not None:
             limit_sql = " LIMIT ?"
             params.append(int(limit))
+        share_sql = "NULL AS participant_share, "
+        select_params: list = []
+        if participant_id is not None:
+            share_sql = (
+                "COALESCE((SELECT ps.share_paise FROM expense_shares ps "
+                "WHERE ps.expense_id = e.id AND ps.participant_id = ?), 0) AS participant_share, "
+            )
+            select_params.append(participant_id)
         rows = self.db.conn.execute(
             "SELECT e.id, e.description, e.amount_paise, e.expense_date, "
             "e.payer_id, e.notes, e.split_type, e.credit_card_id, p.name AS payer_name, "
             "COALESCE(c.name, 'Savings account') AS payment_name, "
+            + share_sql +
             "(SELECT group_concat(name, ', ') FROM (SELECT sp.name FROM expense_shares ss "
             "JOIN participants sp ON sp.id = ss.participant_id WHERE ss.expense_id = e.id "
             "ORDER BY lower(sp.name))) AS participant_names, "
@@ -235,7 +244,7 @@ class ExpenseRepository:
             "FROM expenses e JOIN participants p ON p.id = e.payer_id "
             "LEFT JOIN credit_cards c ON c.id = e.credit_card_id"
             f"{where_sql} ORDER BY {order_sql}{limit_sql}",
-            params,
+            select_params + params,
         ).fetchall()
         return [
             ExpenseSummary(
@@ -251,6 +260,7 @@ class ExpenseRepository:
                 participant_names=r["participant_names"] or "",
                 credit_card_id=r["credit_card_id"],
                 payment_name=r["payment_name"],
+                participant_share_paise=r["participant_share"],
             )
             for r in rows
         ]

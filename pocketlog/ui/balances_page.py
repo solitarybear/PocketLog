@@ -14,10 +14,10 @@ from PySide6.QtWidgets import (
 
 from ..money import format_inr
 from ..reports import ReportService
+from .sections import collapsible_section
 from .widgets import configure_date_edit
 from .widgets import (
     DataBus,
-    card_with_layout,
     clear_table,
     configure_table,
     empty_label,
@@ -25,7 +25,6 @@ from .widgets import (
     make_scroll_page,
     money_item,
     page_header,
-    section_title,
     stat_card,
 )
 
@@ -83,21 +82,20 @@ class BalancesPage(QWidget):
             stats.addWidget(card, 1)
         layout.addLayout(stats)
 
-        balance_card, balance_layout = card_with_layout()
-        balance_layout.addWidget(section_title("Net balances"))
+        balance_card, balance_layout = collapsible_section("balances.net", "Net balances")
         self.balance_table = QTableWidget()
         configure_table(
             self.balance_table,
             ["Participant", "Paid", "Share", "Settlements sent", "Received", "Net balance"],
         )
         balance_layout.addWidget(self.balance_table)
+        balance_card.add_table(self.balance_table)
         self.balance_empty = empty_label("No participants yet. Add people in Settings.")
         self.balance_empty.setVisible(False)
         balance_layout.addWidget(self.balance_empty)
         layout.addWidget(balance_card)
 
-        settle_card, settle_layout = card_with_layout()
-        settle_layout.addWidget(section_title("Who owes whom"))
+        settle_card, settle_layout = collapsible_section("balances.owes", "Who owes whom")
         settle_hint = QLabel(
             "These suggested payments settle every balance with as few transfers as practical. "
             "Recording them never changes the original expenses."
@@ -108,6 +106,7 @@ class BalancesPage(QWidget):
         self.settle_table = QTableWidget()
         configure_table(self.settle_table, ["From", "To", "Amount"])
         settle_layout.addWidget(self.settle_table)
+        settle_card.add_table(self.settle_table)
         self.settle_empty = empty_label("Everyone is settled up.")
         self.settle_empty.setVisible(False)
         settle_layout.addWidget(self.settle_empty)

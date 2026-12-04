@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS participants (
@@ -118,6 +118,21 @@ class Database:
                              "payment_date TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '')")
                 conn.execute("CREATE INDEX idx_card_payments_card ON card_payments(credit_card_id)")
                 conn.execute("PRAGMA user_version = 2")
+        if version < 3:
+            if version == 2 and self.path != ":memory:":
+                self.backup(f"{self.path}.pre-v3-{datetime.now():%Y%m%d-%H%M%S-%f}.db")
+            with self.transaction() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                # Custom participant order used by the expense form. Existing
+                # people start in alphabetical order.
+                conn.execute("ALTER TABLE participants ADD COLUMN sort_order "
+                             "INTEGER NOT NULL DEFAULT 0")
+                conn.execute(
+                    "UPDATE participants SET sort_order = (SELECT COUNT(*) FROM participants p2 "
+                    "WHERE lower(p2.name) < lower(participants.name) OR "
+                    "(lower(p2.name) = lower(participants.name) AND p2.id < participants.id))"
+                )
+                conn.execute("PRAGMA user_version = 3")
 
     @contextmanager
     def transaction(self):

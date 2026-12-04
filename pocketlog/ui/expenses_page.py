@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from ..errors import ValidationError
 from ..expenses import SORT_LABELS, SORT_OPTIONS
 from ..money import format_inr
+from ..participants import ORDER_ALPHABETICAL, ORDER_MODES
 from ..reports import ALL_TIME, ReportService
 from .expense_dialog import ExpenseDialog
 from .period_filter import PeriodFilterWidget
@@ -29,6 +30,7 @@ from .widgets import (
     make_item,
     money_item,
     page_header,
+    participant_net_item,
     row_id,
     selected_row,
 )
@@ -41,6 +43,7 @@ class ExpensesPage(QWidget):
         self.bus = bus
         self.default_payer_mode = "recent"
         self.default_payer_id: int | None = None
+        self.participant_order = ORDER_ALPHABETICAL
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(26, 22, 26, 24)
@@ -85,17 +88,24 @@ class ExpensesPage(QWidget):
         self.table = QTableWidget()
         configure_table(
             self.table,
-            ["Date", "Description", "Amount", "Paid by", "Shared with", "Payment method"],
+            ["Date", "Description", "Amount", "Net", "Paid by", "Shared with", "Payment method"],
         )
         header_view = self.table.horizontalHeader()
         header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         header_view.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         header_view.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        header_view.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
-        header_view.resizeSection(4, 180)
+        header_view.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         header_view.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
-        header_view.resizeSection(5, 170)
+        header_view.resizeSection(5, 180)
+        header_view.setSectionResizeMode(6, QHeaderView.ResizeMode.Interactive)
+        header_view.resizeSection(6, 170)
+        self.table.setColumnHidden(3, True)
+        self.participant_note = QLabel("")
+        self.participant_note.setObjectName("muted")
+        self.participant_note.setWordWrap(True)
+        self.participant_note.setVisible(False)
+        layout.addWidget(self.participant_note)
         layout.addWidget(self.table, 1)
 
         self.footer = QLabel("")
@@ -125,18 +135,39 @@ class ExpensesPage(QWidget):
         except ValidationError as exc:
             QMessageBox.warning(self, "Invalid filter", str(exc))
             return
+        participant_id = self.filter.participant_id()
+        person = None
+        if participant_id is not None:
+            try:
+                person = self.service.participants.get(participant_id).name
+            except ValidationError:
+                participant_id = None
         expenses = self.service.expenses.list_expenses(
             start=period.start,
             end=period.end,
-            participant_id=self.filter.participant_id(),
+            participant_id=participant_id,
             search=self.search_edit.text(),
             sort=self.sort_combo.currentData(),
         )
         clear_table(self.table)
+        self.table.setColumnHidden(3, person is None)
+        if person is not None:
+            self.table.setHorizontalHeaderItem(3, make_item(f"{person} net"))
+            self.participant_note.setText(
+                f"{person} net: green + means {person} paid more than their share "
+                f"(others owe them); red − means someone else paid for {person}."
+            )
+        self.participant_note.setVisible(person is not None)
         self.table.setRowCount(len(expenses))
         total = 0
+        person_total = 0
         for row, expense in enumerate(expenses):
             total += expense.amount_paise
+            if person is not None:
+                net = expense.participant_net_paise(participant_id) or 0
+                person_total += net
+                share = expense.participant_share_paise or 0
+                self.table.setItem(row, 3, participant_net_item(net, net + share, share, person))
             self.table.setItem(row, 0, make_item(display_date(expense.expense_date), data=expense.id))
             self.table.setItem(
                 row,
@@ -147,21 +178,24 @@ class ExpensesPage(QWidget):
                 ),
             )
             self.table.setItem(row, 2, money_item(expense.amount_paise))
-            self.table.setItem(row, 3, make_item(expense.payer_name))
+            self.table.setItem(row, 4, make_item(expense.payer_name))
             self.table.setItem(
                 row,
-                4,
+                5,
                 make_item(expense.participant_names, tooltip=expense.participant_names),
             )
             self.table.setItem(
                 row,
-                5,
+                6,
                 make_item(expense.payment_name, tooltip=expense.payment_name),
             )
-        self.footer.setText(
+        footer = (
             f"{len(expenses)} expense{'s' if len(expenses) != 1 else ''} · "
             f"Total {format_inr(total)} · {period.label}"
         )
+        if person is not None:
+            footer += f" · {person} net {format_inr(person_total, show_sign=True)}"
+        self.footer.setText(footer)
         self._update_buttons()
 
     def _current_id(self) -> int | None:
@@ -180,6 +214,13 @@ class ExpensesPage(QWidget):
         self.default_payer_mode = mode if mode in ("recent", "fixed") else "recent"
         self.default_payer_id = participant_id
 
+    def set_participant_order(self, mode: str) -> None:
+        self.participant_order = mode if mode in ORDER_MODES else ORDER_ALPHABETICAL
+
+    def ordered_participants(self):
+        """Participants in the order chosen in Settings, for the expense form."""
+        return self.service.participants.list_ordered(self.participant_order)
+
     def _resolve_default_payer(self) -> int | None:
         if self.default_payer_mode == "fixed" and self.default_payer_id is not None:
             return self.default_payer_id
@@ -196,7 +237,7 @@ class ExpensesPage(QWidget):
             return
         dialog = ExpenseDialog(
             self.service,
-            self.service.participants.list_all(),
+            self.ordered_participants(),
             parent=self,
             default_payer_id=self._resolve_default_payer(),
         )
@@ -214,7 +255,7 @@ class ExpensesPage(QWidget):
             self.refresh()
             return
         dialog = ExpenseDialog(
-            self.service, self.service.participants.list_all(), expense, parent=self
+            self.service, self.ordered_participants(), expense, parent=self
         )
         if dialog.exec() == QDialog.DialogCode.Accepted and dialog.saved:
             self.bus.changed.emit()

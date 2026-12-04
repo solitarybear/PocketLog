@@ -182,6 +182,19 @@ def stylesheet(theme: str = "light") -> str:
         font-weight: 700;
     }}
     QPushButton#danger:hover {{ background: {c["danger"]}; color: #ffffff; }}
+    QToolButton#sectionTool {{
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        padding: 4px;
+        min-width: 22px;
+        min-height: 22px;
+    }}
+    QToolButton#sectionTool:hover {{
+        background: {c["selection"]};
+        border: 1px solid {c["border"]};
+    }}
+    QToolButton#sectionTool:disabled {{ background: transparent; border: none; }}
 
     QLineEdit, QComboBox, QDateEdit, QSpinBox, QTextEdit {{
         background: {c["input"]};

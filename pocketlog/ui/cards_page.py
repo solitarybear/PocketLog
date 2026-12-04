@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 
 from ..errors import ValidationError
 from ..money import parse_paise
+from .sections import collapsible_section
 from .widgets import (
     card_with_layout, clear_table, configure_date_edit, configure_table, make_item,
     make_scroll_page, money_item, page_header, row_id, section_title, selected_row,
@@ -17,12 +18,13 @@ from .widgets import (
 
 
 class CardSettings(QWidget):
-    def __init__(self, service, bus, parent=None):
+    def __init__(self, service, bus, parent=None, *, show_title=True):
         super().__init__(parent)
         self.service, self.bus = service, bus
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(section_title("Credit cards"))
+        if show_title:
+            layout.addWidget(section_title("Credit cards"))
         hint = QLabel("Use a nickname, such as ‘Aman · Travel card’. No card numbers are needed. Archived cards keep their history.")
         hint.setWordWrap(True)
         hint.setObjectName("muted")
@@ -113,8 +115,7 @@ class CardsPage(QWidget):
         outer.addWidget(scroll)
         header, _ = page_header("Credit cards", "Track purchases and repayments separately. Paying a card bill never adds another expense.")
         layout.addWidget(header)
-        card, card_layout = card_with_layout()
-        card_layout.addWidget(section_title("Card balances · all recorded activity"))
+        card, card_layout = collapsible_section("cards.balances", "Card balances · all recorded activity")
         note = QLabel("Outstanding = recorded purchases − repayments. A negative amount is a credit. These are tracked balances, not bank statements; add cards in Settings.")
         note.setWordWrap(True)
         note.setObjectName("muted")
@@ -122,6 +123,7 @@ class CardsPage(QWidget):
         self.cards_table = QTableWidget()
         configure_table(self.cards_table, ["Card", "Purchases", "Repaid", "Outstanding"])
         card_layout.addWidget(self.cards_table)
+        card.add_table(self.cards_table)
         self.empty = QLabel("No credit cards yet. Add your first card in Settings.")
         self.empty.setObjectName("emptyState")
         card_layout.addWidget(self.empty)
@@ -148,11 +150,11 @@ class CardsPage(QWidget):
         self.save_button.clicked.connect(self.save_payment)
         form_layout.addWidget(self.save_button)
         layout.addWidget(form_card)
-        history_card, history_layout = card_with_layout()
-        history_layout.addWidget(section_title("Repayment history · all cards"))
+        history_card, history_layout = collapsible_section("cards.history", "Repayment history · all cards")
         self.history_table = QTableWidget()
         configure_table(self.history_table, ["Date", "Card", "Amount", "Notes"])
         history_layout.addWidget(self.history_table)
+        history_card.add_table(self.history_table)
         self.delete_button = QPushButton("Delete selected repayment")
         self.delete_button.setObjectName("danger")
         self.delete_button.clicked.connect(self.delete_payment)

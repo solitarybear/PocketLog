@@ -13,15 +13,22 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
-    QTableWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from ..errors import ValidationError
 from ..money import format_inr
+from ..participants import (
+    ORDER_ALPHABETICAL,
+    ORDER_CUSTOM,
+    ORDER_FREQUENT,
+    ORDER_LABELS,
+    ORDER_MODES,
+)
 from ..reports import ReportService
 from .cards_page import CardSettings
+from .sections import COMPACT, LAYOUT_POLICIES, POLICY_LABELS, collapsible_section
 from .widgets import (
     DataBus,
     card_with_layout,
@@ -32,6 +39,7 @@ from .widgets import (
     money_item,
     page_header,
     participant_label,
+    ReorderTable,
     row_id,
     section_title,
     selected_row,
@@ -41,6 +49,8 @@ from .widgets import (
 class SettingsPage(QWidget):
     theme_change_requested = Signal(str)
     expense_defaults_changed = Signal(str, object)
+    participant_order_changed = Signal(str)
+    section_layout_changed = Signal(str)
 
     def __init__(
         self,
@@ -51,6 +61,8 @@ class SettingsPage(QWidget):
         *,
         default_payer_mode: str = "recent",
         default_payer_id: int | None = None,
+        participant_order: str = ORDER_ALPHABETICAL,
+        section_layout: str = COMPACT,
     ):
         super().__init__(parent)
         self.service = service
@@ -60,6 +72,9 @@ class SettingsPage(QWidget):
         )
         self._default_payer_id = default_payer_id
         self._loading_defaults = False
+        self._participant_order = (
+            participant_order if participant_order in ORDER_MODES else ORDER_ALPHABETICAL
+        )
 
         scroll, body, layout = make_scroll_page()
         outer = QVBoxLayout(self)
@@ -73,8 +88,7 @@ class SettingsPage(QWidget):
         )
         layout.addWidget(header)
 
-        people_card, people_layout = card_with_layout((18, 16, 18, 16))
-        people_layout.addWidget(section_title("Participants"))
+        people_card, people_layout = collapsible_section("settings.participants", "Participants")
 
         add_row = QHBoxLayout()
         add_row.setSpacing(8)
@@ -86,9 +100,26 @@ class SettingsPage(QWidget):
         add_row.addWidget(self.add_button)
         people_layout.addLayout(add_row)
 
-        self.people_table = QTableWidget()
+        order_row = QHBoxLayout()
+        order_row.setSpacing(8)
+        order_row.addWidget(QLabel("Order in new expenses"))
+        self.order_combo = QComboBox()
+        for mode in (ORDER_ALPHABETICAL, ORDER_FREQUENT, ORDER_CUSTOM):
+            self.order_combo.addItem(ORDER_LABELS[mode], mode)
+        order_index = self.order_combo.findData(self._participant_order)
+        self.order_combo.setCurrentIndex(order_index if order_index >= 0 else 0)
+        order_row.addWidget(self.order_combo)
+        order_row.addStretch(1)
+        people_layout.addLayout(order_row)
+        self.order_hint = QLabel("")
+        self.order_hint.setObjectName("muted")
+        self.order_hint.setWordWrap(True)
+        people_layout.addWidget(self.order_hint)
+
+        self.people_table = ReorderTable()
         configure_table(self.people_table, ["Name", "Status", "Net balance"])
         people_layout.addWidget(self.people_table)
+        people_card.add_table(self.people_table)
         self.people_empty = QLabel("No participants yet. Add the first person above.")
         self.people_empty.setObjectName("emptyState")
         self.people_empty.setVisible(False)
@@ -102,12 +133,19 @@ class SettingsPage(QWidget):
         actions.addWidget(self.edit_button)
         actions.addWidget(self.toggle_button)
         actions.addStretch(1)
+        self.up_button = QPushButton("Move up")
+        self.up_button.setObjectName("secondary")
+        self.down_button = QPushButton("Move down")
+        self.down_button.setObjectName("secondary")
+        actions.addWidget(self.up_button)
+        actions.addWidget(self.down_button)
         people_layout.addLayout(actions)
         layout.addWidget(people_card)
 
-        cards_card, cards_layout = card_with_layout((18, 16, 18, 16))
-        self.card_settings = CardSettings(service, bus)
+        cards_card, cards_layout = collapsible_section("settings.cards", "Credit cards")
+        self.card_settings = CardSettings(service, bus, show_title=False)
         cards_layout.addWidget(self.card_settings)
+        cards_card.add_table(self.card_settings.table)
         layout.addWidget(cards_card)
 
         appearance_card, appearance_layout = card_with_layout((18, 16, 18, 16))
@@ -122,6 +160,23 @@ class SettingsPage(QWidget):
         theme_row.addWidget(self.theme_combo)
         theme_row.addStretch(1)
         appearance_layout.addLayout(theme_row)
+        layout_row = QHBoxLayout()
+        layout_row.addWidget(QLabel("Sections open as"))
+        self.section_combo = QComboBox()
+        for policy in LAYOUT_POLICIES:
+            self.section_combo.addItem(POLICY_LABELS[policy], policy)
+        section_index = self.section_combo.findData(section_layout)
+        self.section_combo.setCurrentIndex(section_index if section_index >= 0 else 0)
+        layout_row.addWidget(self.section_combo)
+        layout_row.addStretch(1)
+        appearance_layout.addLayout(layout_row)
+        layout_hint = QLabel(
+            "Every table section has a chevron to collapse it and an arrow button to "
+            "switch between a compact view and full length. Choose how they start."
+        )
+        layout_hint.setObjectName("muted")
+        layout_hint.setWordWrap(True)
+        appearance_layout.addWidget(layout_hint)
         layout.addWidget(appearance_card)
 
         defaults_card, defaults_layout = card_with_layout((18, 16, 18, 16))
@@ -189,6 +244,13 @@ class SettingsPage(QWidget):
         self.toggle_button.clicked.connect(self.toggle_participant)
         self.people_table.itemSelectionChanged.connect(self._update_buttons)
         self.theme_combo.currentIndexChanged.connect(self._theme_selected)
+        self.section_combo.currentIndexChanged.connect(
+            lambda _i: self.section_layout_changed.emit(self.section_combo.currentData())
+        )
+        self.order_combo.currentIndexChanged.connect(self._order_selected)
+        self.people_table.reordered.connect(self._save_custom_order)
+        self.up_button.clicked.connect(lambda: self._move_selected(-1))
+        self.down_button.clicked.connect(lambda: self._move_selected(1))
         self.payer_mode_combo.currentIndexChanged.connect(self._payer_mode_selected)
         self.default_payer_combo.currentIndexChanged.connect(
             self._default_payer_selected
@@ -196,6 +258,55 @@ class SettingsPage(QWidget):
         self._update_default_payer_visibility()
         self.bus.changed.connect(self.refresh)
         self.refresh()
+
+    # ----- participant order -------------------------------------------
+    def _order_selected(self) -> None:
+        mode = self.order_combo.currentData()
+        if mode not in ORDER_MODES:
+            return
+        self._participant_order = mode
+        self.participant_order_changed.emit(mode)
+        self.refresh()
+
+    def _save_custom_order(self, ids: list) -> None:
+        selected = self._current_id()
+        try:
+            self.service.participants.set_custom_order([int(i) for i in ids])
+        except ValidationError as exc:
+            QMessageBox.warning(self, "Cannot reorder participants", str(exc))
+            return
+        self.bus.changed.emit()
+        if selected is not None:
+            for row in range(self.people_table.rowCount()):
+                if row_id(self.people_table, row) == selected:
+                    self.people_table.selectRow(row)
+                    break
+
+    def _move_selected(self, step: int) -> None:
+        row = selected_row(self.people_table)
+        if row is None:
+            return
+        target = row + step
+        if not 0 <= target < self.people_table.rowCount():
+            return
+        self.people_table.move_row(row, target + (1 if step > 0 else 0))
+
+    def _update_order_controls(self) -> None:
+        custom = self._participant_order == ORDER_CUSTOM
+        self.people_table.set_reorder_enabled(custom)
+        self.up_button.setVisible(custom)
+        self.down_button.setVisible(custom)
+        row = selected_row(self.people_table)
+        self.up_button.setEnabled(row is not None and row > 0)
+        self.down_button.setEnabled(row is not None and row < self.people_table.rowCount() - 1)
+        hints = {
+            ORDER_ALPHABETICAL: "New expenses list people from A to Z.",
+            ORDER_FREQUENT: "People in the most expenses this month come first "
+            "(ties use last month, then A to Z), so new regulars rise quickly.",
+            ORDER_CUSTOM: "Drag a name up or down, or use Move up / Move down. "
+            "New expenses list people in exactly this order.",
+        }
+        self.order_hint.setText(hints.get(self._participant_order, ""))
 
     def _update_default_payer_visibility(self) -> None:
         self.default_payer_holder.setVisible(
@@ -267,7 +378,7 @@ class SettingsPage(QWidget):
         self.theme_change_requested.emit(self.theme_combo.currentData())
 
     def refresh(self) -> None:
-        participants = self.service.participants.list_all()
+        participants = self.service.participants.list_ordered(self._participant_order)
         self._populate_default_payers()
         try:
             balance_rows, _ = self.service.balance_report()
@@ -300,6 +411,7 @@ class SettingsPage(QWidget):
 
     def _update_buttons(self) -> None:
         participant_id = self._current_id()
+        self._update_order_controls()
         self.edit_button.setEnabled(participant_id is not None)
         self.toggle_button.setEnabled(participant_id is not None)
         if participant_id is None:

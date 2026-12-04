@@ -4,7 +4,7 @@ import sqlite3
 import pytest
 
 from pocketlog.cards import CardRepository
-from pocketlog.db import Database, SCHEMA
+from pocketlog.db import Database, SCHEMA, SCHEMA_VERSION
 from pocketlog.errors import ValidationError, NotFoundError
 from pocketlog.reports import ALL_TIME, ReportService, resolve_period
 
@@ -89,7 +89,7 @@ def test_upgrade_preserves_old_records_and_reopens(tmp_path):
             assert expense.shares[0].share_paise == 1001
             assert expense.credit_card_id is None
             assert expense.payment_name == 'Savings account'
-            assert db.conn.execute('PRAGMA user_version').fetchone()[0] == 2
+            assert db.conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
             assert db.conn.execute('PRAGMA foreign_key_check').fetchall() == []
         finally:
             db.close()

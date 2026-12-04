@@ -28,9 +28,10 @@ layers do not import Qt. This keeps the core logic testable without a display.
 
 ## Database
 
-SQLite stores six tables (schema version 2):
+SQLite stores six tables (schema version 3):
 
-- `participants` — people, with an `active` flag instead of destructive deletes.
+- `participants` — people, with an `active` flag instead of destructive deletes
+  and a `sort_order` used by the custom participant order.
 - `expenses` — description, integer paise, date, payer, notes, split type and
   nullable `credit_card_id` (NULL means savings account).
 - `expense_shares` — one row per participant sharing an expense, also integer
@@ -40,7 +41,8 @@ SQLite stores six tables (schema version 2):
 - `card_payments` — repayments to cards, deliberately excluded from expenses and
   participant settlement calculations. Card balances aggregate purchases minus repayments.
 
-Version-1 upgrades create a SQLite online-backup snapshot before an explicit
+Version-2 upgrades likewise save a `pre-v3` snapshot before adding
+`participants.sort_order` (seeded alphabetically). Version-1 upgrades create a SQLite online-backup snapshot before an explicit
 transaction adds the new schema. Failed upgrades roll back the DDL. User-created
 backups use the same snapshot API, exclusive file creation and private file permissions.
 
@@ -79,6 +81,23 @@ expense's saved payer.
 The expense dialog keeps payer and sharers independent. For new expenses nobody
 is selected by default; a name click, Include checkbox, Select all or Clear
 updates `expense_shares` before saving.
+
+## Sections and ordering
+
+`ui/sections.py` provides `CollapsibleSection`, a card whose body can be folded
+and whose registered tables are sized to either `COMPACT_ROWS` rows (inner
+scrollbar) or every row (page scrolls instead). Table heights follow the model's
+row signals, so pages only fill tables. `SectionStateStore` applies the
+`section_layout` setting (`compact`, `full` or `remember`) to every section that
+`MainWindow` finds, and saves each section's mode and collapsed state under
+`sections/<key>/…` in `QSettings`.
+
+`ParticipantRepository.list_ordered()` supports `alphabetical`, `frequent`
+(expense count this calendar month, then last month, then name) and `custom`
+(`sort_order`). The chosen mode is stored as `participant_order` in `QSettings`;
+`ExpensesPage` passes the ordered list to `ExpenseDialog`. When the expense
+list is filtered to one participant, `list_expenses()` also returns that
+person's share so the UI can show paid − share per expense.
 
 ## Data location and migration
 
