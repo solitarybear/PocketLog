@@ -199,7 +199,7 @@ class ExpenseDialog(QDialog):
         self.hisaab_check = QCheckBox("Hisaab shared: everyone in this expense has been told")
         self.hisaab_check.setToolTip(
             "Tick once you have sent this expense to the people in it. "
-            "Unshared expenses are shown in red on the Expenses page."
+            "Unshared expenses get a red icon on the Expenses page."
         )
         root.addWidget(self.hisaab_check)
 

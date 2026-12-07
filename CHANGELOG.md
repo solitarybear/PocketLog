@@ -1,7 +1,7 @@
 # v2.3.0 — 8 December 2026
 
 - Hisaab shared mark on every expense: a clickable icon in a new *Hisaab*
-  column, red rows for expenses not yet told to everyone, a filter, a "Mark
+  column (red until everyone is told, then green), a filter, a "Mark
   shown as shared" action, a tick box in the expense form and a pending count on
   the Dashboard.
 - Settings → Participants → "Who keeps this PocketLog": expenses the owner paid

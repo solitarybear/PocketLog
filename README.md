@@ -8,7 +8,7 @@ whom.
 There is no account, no cloud service and no network access. Everything is
 stored in one SQLite database in your user folder.
 
-![Expenses page: unshared expenses in red, hisaab icons and the share drop-down](docs/screenshots/expenses.png)
+![Expenses page: red icons for hisaab not shared yet and the share drop-down](docs/screenshots/expenses.png)
 
 ![Dashboard in the dark theme](docs/screenshots/dashboard-dark.png)
 
@@ -121,8 +121,9 @@ backup is saved beside a version-2 database first.
 ## Hisaab tracking and smarter splits (v2.3)
 
 - **Hisaab shared mark.** Each expense has an icon in the *Hisaab* column. A red
-  paper plane (and a red row) means you still need to tell the people in it;
-  click it once you have, and it turns green. Click again to undo. The expense
+  paper plane means you still need to tell the people in it; click it once you
+  have, and it turns green. A grey person icon means only you are in the
+  expense, so there is nobody to tell. Click again to undo. The expense
   form has the same tick box. Filter the list with **Hisaab: not shared**, and use
   **Mark shown as shared** to mark everything listed at once (handy right after
   upgrading, when every older expense starts as not shared). The Dashboard shows

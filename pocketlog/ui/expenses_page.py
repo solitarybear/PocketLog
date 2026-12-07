@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -48,8 +48,6 @@ HISAAB_FILTERS = (
     ("pending", "Hisaab: not shared"),
     ("shared", "Hisaab: shared"),
 )
-# Soft red wash for expenses whose hisaab is not shared yet; readable in both themes.
-PENDING_TINT = QColor(224, 27, 36, 34)
 
 
 @lru_cache(maxsize=None)
@@ -241,10 +239,6 @@ class ExpensesPage(QWidget):
             self.table.setItem(row, DETAILS_COL, details)
             if not expense.hisaab_settled:
                 pending += 1
-                for column in range(self.table.columnCount()):
-                    item = self.table.item(row, column)
-                    if item is not None:
-                        item.setBackground(PENDING_TINT)
         footer = (
             f"{len(expenses)} expense{'s' if len(expenses) != 1 else ''} · "
             f"Total {format_inr(total)} · {period.label}"
@@ -252,7 +246,7 @@ class ExpensesPage(QWidget):
         if person is not None:
             footer += f" · {person} net {format_inr(person_total, show_sign=True)}"
         if pending:
-            footer += f" · {pending} not shared yet (red)"
+            footer += f" · {pending} hisaab not shared"
         self.footer.setText(footer)
         self.mark_shared_button.setEnabled(pending > 0)
         self._update_buttons()

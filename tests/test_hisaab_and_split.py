@@ -252,14 +252,14 @@ def test_expenses_page_hisaab_toggle_popup_and_bulk_mark(qapp, repos, monkeypatc
     page = ExpensesPage(service, DataBus())
     page.refresh()
     assert page.table.rowCount() == 2
-    assert "2 not shared yet" in page.footer.text()
-    assert page.table.item(0, 1).background().color().alpha() > 0
+    assert "2 hisaab not shared" in page.footer.text()
+    assert page.table.item(0, 1).background().style() == Qt.BrushStyle.NoBrush
 
     row = next(r for r in range(2) if page.table.item(r, 0).data(Qt.ItemDataRole.UserRole) == first)
     page._cell_clicked(row, HISAAB_COL)
     assert service.expenses.get(first).hisaab_done
     page.refresh()
-    assert "1 not shared yet" in page.footer.text()
+    assert "1 hisaab not shared" in page.footer.text()
 
     page.hisaab_combo.setCurrentIndex(page.hisaab_combo.findData("pending"))
     assert page.table.rowCount() == 1
