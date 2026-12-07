@@ -120,6 +120,10 @@ backup is saved beside a version-2 database first.
 
 ## Hisaab tracking and smarter splits (v2.3)
 
+- **Expenses grouped by date.** When sorted newest or oldest first, the list
+  shows an orange header row for each day (e.g. "6 December 2026") with that
+  day's number of expenses and total, and the day's expenses under it. Other
+  sorts show a plain list with a Date column.
 - **Hisaab shared mark.** Each expense has an icon in the *Hisaab* column. A red
   paper plane means you still need to tell the people in it; click it once you
   have, and it turns green. A grey person icon means only you are in the

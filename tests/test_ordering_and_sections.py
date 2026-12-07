@@ -205,7 +205,7 @@ def test_expenses_page_shows_participant_net(qapp, db, participants, settings):
         page.refresh()
         assert not page.table.isColumnHidden(3)
         assert page.table.horizontalHeaderItem(3).text() == "Bob net"
-        assert page.table.item(0, 3).text().startswith("−") or page.table.item(0, 3).text().startswith("-")
+        assert page.table.item(1, 3).text().startswith("−") or page.table.item(1, 3).text().startswith("-")
         assert "Bob net" in page.footer.text()
     finally:
         window.close()

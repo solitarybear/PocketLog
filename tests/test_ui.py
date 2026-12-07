@@ -43,7 +43,9 @@ def test_main_window_builds_all_pages(qapp, db, participants, settings):
         assert window.stack.currentIndex() == 0
         assert window.dashboard_page.recent_table.rowCount() == 1
         window.go_to_page(1)
-        assert window.expenses_page.table.rowCount() == 1
+        # One date header row plus the expense.
+        assert window.expenses_page.table.rowCount() == 2
+        assert window.expenses_page.expense_at(1).description == "Today lunch"
         window.go_to_page(2)
         assert window.balances_page.balance_table.rowCount() >= 4
         window.go_to_page(3)
@@ -209,8 +211,8 @@ def test_credit_card_expense_repayment_and_archived_edit(qapp, db, participants,
     assert payment.history_table.rowCount() == 1
     assert '300.00' in payment.cards_table.item(0, 3).text()
     window.go_to_page(1)
-    assert window.expenses_page.table.item(0, 5).text() == 'Alice, Bob, Carol, Dinesh'
-    assert window.expenses_page.table.item(0, 6).text() == 'Travel card'
+    assert window.expenses_page.table.item(1, 5).text() == 'Alice, Bob, Carol, Dinesh'
+    assert window.expenses_page.table.item(1, 6).text() == 'Travel card'
     window.go_to_page(4)
     assert window.reports_page.payment_table.item(0, 2).text() == '₹400.00'
     s.cards.set_active(card_id, False)

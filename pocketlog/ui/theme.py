@@ -47,6 +47,14 @@ DARK = {
     "danger_hover": "#c01c28",
 }
 
+# Date header rows on the Expenses page: PocketLog's orange as a ledger tab.
+# Text is a deeper (light) or softer (dark) orange than the accent so it reads
+# easily as text; red and green stay reserved for money.
+DAY_HEADER = {
+    "light": {"band": "#fbe9e1", "text": "#c0410f"},
+    "dark": {"band": "#3a2820", "text": "#ff8a5c"},
+}
+
 POSITIVE = "#2ec27e"
 NEGATIVE = "#e01b24"
 

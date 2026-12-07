@@ -1,3 +1,8 @@
+# Unreleased
+
+- Expenses are grouped by date when sorted by date: a header row per day shows
+  the day, how many expenses it has and their total.
+
 # v2.3.0 — 8 December 2026
 
 - Hisaab shared mark on every expense: a clickable icon in a new *Hisaab*

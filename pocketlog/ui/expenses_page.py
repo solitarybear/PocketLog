@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QSize, Qt, QTimer
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -25,6 +26,7 @@ from ..money import format_inr
 from ..participants import ORDER_ALPHABETICAL, ORDER_MODES
 from ..reports import ALL_TIME, ReportService
 from .expense_dialog import ExpenseDialog
+from .theme import DAY_HEADER
 from .expense_details import ExpenseSharesPopup
 from .period_filter import PeriodFilterWidget
 from .widgets import (
@@ -50,6 +52,15 @@ HISAAB_FILTERS = (
 )
 
 
+# Sorts where expenses are grouped under a header row per date.
+DATE_SORTS = ("date_desc", "date_asc")
+
+
+def day_label(day: date) -> str:
+    """The date alone, e.g. '6 December 2026'."""
+    return f"{day.day} {day:%B %Y}"
+
+
 @lru_cache(maxsize=None)
 def _icon(name: str) -> QIcon:
     return QIcon(str(Path(__file__).resolve().parent / "assets" / name))
@@ -63,6 +74,7 @@ class ExpensesPage(QWidget):
         self.default_payer_mode = "recent"
         self.default_payer_id: int | None = None
         self.participant_order = ORDER_ALPHABETICAL
+        self.theme = "light"
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(26, 22, 26, 24)
@@ -159,6 +171,7 @@ class ExpensesPage(QWidget):
         self.mark_shared_button.clicked.connect(self.mark_shown_shared)
         self.table.cellClicked.connect(self._cell_clicked)
         self._expenses = []
+        self._row_expense: dict = {}
         self.add_button.clicked.connect(self.add_expense)
         self.edit_button.clicked.connect(self.edit_expense)
         self.delete_button.clicked.connect(self.delete_expense)
@@ -200,11 +213,26 @@ class ExpensesPage(QWidget):
                 f"(others owe them); red − means someone else paid for {person}."
             )
         self.participant_note.setVisible(person is not None)
-        self.table.setRowCount(len(expenses))
+        grouped = self.sort_combo.currentData() in DATE_SORTS
+        # With date grouping the date lives in the header row, so hide the column.
+        self.table.setColumnHidden(0, grouped)
+        self._row_expense = {}
+        days: dict[date, list] = {}
+        for expense in expenses:
+            days.setdefault(expense.expense_date, []).append(expense)
+        row_count = len(expenses) + (len(days) if grouped else 0)
+        self.table.setRowCount(row_count)
         total = 0
         person_total = 0
         pending = 0
-        for row, expense in enumerate(expenses):
+        row = 0
+        seen_days: set[date] = set()
+        for expense in expenses:
+            if grouped and expense.expense_date not in seen_days:
+                seen_days.add(expense.expense_date)
+                self._add_day_header(row, expense.expense_date, days[expense.expense_date])
+                row += 1
+            self._row_expense[row] = expense
             total += expense.amount_paise
             if person is not None:
                 net = expense.participant_net_paise(participant_id) or 0
@@ -239,6 +267,7 @@ class ExpensesPage(QWidget):
             self.table.setItem(row, DETAILS_COL, details)
             if not expense.hisaab_settled:
                 pending += 1
+            row += 1
         footer = (
             f"{len(expenses)} expense{'s' if len(expenses) != 1 else ''} · "
             f"Total {format_inr(total)} · {period.label}"
@@ -250,6 +279,35 @@ class ExpensesPage(QWidget):
         self.footer.setText(footer)
         self.mark_shared_button.setEnabled(pending > 0)
         self._update_buttons()
+
+    def _add_day_header(self, row: int, day: date, expenses: list) -> None:
+        """A non-selectable row naming the date, with that day's count and total."""
+        colors = DAY_HEADER.get(self.theme, DAY_HEADER["light"])
+        count = len(expenses)
+        label = make_item(
+            f"{day_label(day)}   ({count} expense{'s' if count != 1 else ''})",
+            bold=True,
+            color=colors["text"],
+        )
+        day_total = make_item(
+            format_inr(sum(e.amount_paise for e in expenses)), align_right=True, bold=True
+        )
+        for column in range(self.table.columnCount()):
+            item = {1: label, 2: day_total}.get(column) or make_item("")
+            item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            item.setBackground(QColor(colors["band"]))
+            self.table.setItem(row, column, item)
+        self.table.setRowHeight(row, 36)
+
+    def expense_at(self, row: int):
+        """The expense shown on ``row``, or None for a date header row."""
+        return self._row_expense.get(row)
+
+    def row_of(self, expense_id: int) -> int | None:
+        for row, expense in self._row_expense.items():
+            if expense.id == expense_id:
+                return row
+        return None
 
     @staticmethod
     def _hisaab_item(expense):
@@ -267,9 +325,9 @@ class ExpensesPage(QWidget):
         return item
 
     def _cell_clicked(self, row: int, column: int) -> None:
-        if not 0 <= row < len(self._expenses):
+        expense = self.expense_at(row)
+        if expense is None:
             return
-        expense = self._expenses[row]
         if column == HISAAB_COL:
             self.toggle_hisaab(expense.id)
         elif column == DETAILS_COL:
@@ -281,13 +339,14 @@ class ExpensesPage(QWidget):
             return
         self.service.expenses.set_hisaab_done(expense_id, not summary.hisaab_done)
         self.bus.changed.emit()
-        for row in range(self.table.rowCount()):
-            if row_id(self.table, row) == expense_id:
-                self.table.selectRow(row)
-                break
+        row = self.row_of(expense_id)
+        if row is not None:
+            self.table.selectRow(row)
 
     def show_shares(self, row: int) -> ExpenseSharesPopup | None:
-        summary = self._expenses[row]
+        summary = self.expense_at(row)
+        if summary is None:
+            return None
         try:
             expense = self.service.expenses.get(summary.id)
         except ValidationError as exc:
@@ -332,6 +391,11 @@ class ExpensesPage(QWidget):
     def set_default_payer(self, mode: str, participant_id: int | None = None) -> None:
         self.default_payer_mode = mode if mode in ("recent", "fixed") else "recent"
         self.default_payer_id = participant_id
+
+    def set_theme(self, theme: str) -> None:
+        if theme in DAY_HEADER and theme != self.theme:
+            self.theme = theme
+            self.refresh()
 
     def set_participant_order(self, mode: str) -> None:
         self.participant_order = mode if mode in ORDER_MODES else ORDER_ALPHABETICAL

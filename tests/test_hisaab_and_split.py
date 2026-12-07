@@ -251,24 +251,27 @@ def test_expenses_page_hisaab_toggle_popup_and_bulk_mark(qapp, repos, monkeypatc
     _add(repos, "Bob", {"Bob": 300, "Carol": 300}, description="Tea")
     page = ExpensesPage(service, DataBus())
     page.refresh()
-    assert page.table.rowCount() == 2
+    # Same date: one header row plus two expenses.
+    assert page.table.rowCount() == 3
+    assert page.expense_at(0) is None
     assert "2 hisaab not shared" in page.footer.text()
-    assert page.table.item(0, 1).background().style() == Qt.BrushStyle.NoBrush
+    row = page.row_of(first)
+    assert page.table.item(row, 1).background().style() == Qt.BrushStyle.NoBrush
 
-    row = next(r for r in range(2) if page.table.item(r, 0).data(Qt.ItemDataRole.UserRole) == first)
     page._cell_clicked(row, HISAAB_COL)
     assert service.expenses.get(first).hisaab_done
     page.refresh()
     assert "1 hisaab not shared" in page.footer.text()
 
     page.hisaab_combo.setCurrentIndex(page.hisaab_combo.findData("pending"))
-    assert page.table.rowCount() == 1
-    assert page.table.item(0, 1).text() == "Tea"
+    assert page.table.rowCount() == 2
+    assert page.table.item(1, 1).text() == "Tea"
 
-    popup = page.show_shares(0)
+    popup = page.show_shares(1)
     assert popup is not None and popup.table.rowCount() == 2
     popup.close()
-    page._cell_clicked(0, DETAILS_COL)
+    assert page.show_shares(0) is None
+    page._cell_clicked(1, DETAILS_COL)
 
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
     page.mark_shown_shared()
@@ -285,6 +288,42 @@ def test_owner_only_rows_cannot_be_toggled(qapp, repos):
     page = ExpensesPage(service, DataBus())
     page.refresh()
     assert "not shared" not in page.footer.text()
-    page._cell_clicked(0, HISAAB_COL)
+    row = page.row_of(solo)
+    page._cell_clicked(row, HISAAB_COL)
     assert service.expenses.get(solo).hisaab_done is False
-    assert "nobody to tell" in page.table.item(0, HISAAB_COL).toolTip()
+    assert "nobody to tell" in page.table.item(row, HISAAB_COL).toolTip()
+
+
+def test_expenses_grouped_by_date_with_day_totals(qapp, repos):
+    ids = repos["ids"]
+    expenses = repos["expenses"]
+    for day, desc, amount in ((2, "Lunch", 30000), (2, "Tea", 6000), (1, "Cab", 45000)):
+        expenses.add(desc, amount, date(2026, 11, day), ids["Alice"], {ids["Alice"]: amount})
+    page = ExpensesPage(ReportService(repos["db"]), DataBus())
+    page.refresh()
+    assert page.table.isColumnHidden(0)
+    texts = [page.table.item(r, 1).text() for r in range(page.table.rowCount())]
+    assert texts[0].startswith("2 November 2026") and "(2 expenses)" in texts[0]
+    assert texts[1:3] == ["Lunch", "Tea"] or texts[1:3] == ["Tea", "Lunch"]
+    assert texts[3].startswith("1 November 2026") and "(1 expense)" in texts[3]
+    assert texts[4] == "Cab"
+    assert page.table.item(0, 2).text() == "₹360.00"
+    from pocketlog.ui.theme import DAY_HEADER
+    assert page.table.item(0, 1).foreground().color().name() == DAY_HEADER["light"]["text"]
+    page.set_theme("dark")
+    assert page.table.item(0, 1).foreground().color().name() == DAY_HEADER["dark"]["text"]
+    assert page.table.item(0, 1).background().color().name() == DAY_HEADER["dark"]["band"]
+    # Header rows cannot be selected, so Edit/Delete stay off.
+    assert not page.table.item(0, 1).flags() & Qt.ItemFlag.ItemIsSelectable
+
+    # Sorting by amount shows a flat list with the Date column back.
+    page.sort_combo.setCurrentIndex(page.sort_combo.findData("amount_desc"))
+    assert not page.table.isColumnHidden(0)
+    assert page.table.rowCount() == 3
+    assert [page.table.item(r, 1).text() for r in range(3)] == ["Cab", "Lunch", "Tea"]
+
+
+def test_day_label_is_the_date_only():
+    from pocketlog.ui.expenses_page import day_label
+    assert day_label(date(2026, 12, 6)) == "6 December 2026"
+    assert day_label(date(2026, 1, 1)) == "1 January 2026"

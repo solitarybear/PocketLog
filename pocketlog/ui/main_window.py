@@ -185,6 +185,7 @@ class MainWindow(QMainWindow):
             self.default_payer_mode, self.default_payer_id
         )
         self.expenses_page.set_participant_order(self.participant_order)
+        self.expenses_page.theme = self.theme
         self.settings_page.participant_order_changed.connect(self._set_participant_order)
         self.settings_page.section_layout_changed.connect(self.section_store.set_policy)
         self.section_store.attach(self.stack.findChildren(CollapsibleSection))
@@ -242,6 +243,7 @@ class MainWindow(QMainWindow):
         self.qsettings.setValue("theme", theme)
         self.apply_theme()
         self.settings_page.set_theme(theme)
+        self.expenses_page.set_theme(theme)
 
     def apply_theme(self) -> None:
         app = QApplication.instance()
