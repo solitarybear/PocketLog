@@ -116,6 +116,22 @@ class SettingsPage(QWidget):
         self.order_hint.setWordWrap(True)
         people_layout.addWidget(self.order_hint)
 
+        owner_row = QHBoxLayout()
+        owner_row.setSpacing(8)
+        owner_row.addWidget(QLabel("Who keeps this PocketLog"))
+        self.owner_combo = QComboBox()
+        self.owner_combo.setMinimumWidth(220)
+        owner_row.addWidget(self.owner_combo)
+        owner_row.addStretch(1)
+        people_layout.addLayout(owner_row)
+        owner_hint = QLabel(
+            "Optional. When set, expenses that only this person paid for and shares "
+            "are marked as hisaab shared automatically, since there is nobody else to tell."
+        )
+        owner_hint.setObjectName("muted")
+        owner_hint.setWordWrap(True)
+        people_layout.addWidget(owner_hint)
+
         self.people_table = ReorderTable()
         configure_table(self.people_table, ["Name", "Status", "Net balance"])
         people_layout.addWidget(self.people_table)
@@ -248,6 +264,7 @@ class SettingsPage(QWidget):
             lambda _i: self.section_layout_changed.emit(self.section_combo.currentData())
         )
         self.order_combo.currentIndexChanged.connect(self._order_selected)
+        self.owner_combo.currentIndexChanged.connect(self._owner_selected)
         self.people_table.reordered.connect(self._save_custom_order)
         self.up_button.clicked.connect(lambda: self._move_selected(-1))
         self.down_button.clicked.connect(lambda: self._move_selected(1))
@@ -307,6 +324,26 @@ class SettingsPage(QWidget):
             "New expenses list people in exactly this order.",
         }
         self.order_hint.setText(hints.get(self._participant_order, ""))
+
+    def _populate_owner(self) -> None:
+        self.owner_combo.blockSignals(True)
+        self.owner_combo.clear()
+        self.owner_combo.addItem("Nobody (default)", None)
+        for participant in self.service.participants.list_all():
+            self.owner_combo.addItem(participant_label(participant), participant.id)
+        index = self.owner_combo.findData(self.service.participants.owner_id())
+        self.owner_combo.setCurrentIndex(index if index >= 0 else 0)
+        self.owner_combo.blockSignals(False)
+
+    def _owner_selected(self) -> None:
+        owner = self.owner_combo.currentData()
+        try:
+            self.service.participants.set_owner_id(owner)
+        except ValidationError as exc:
+            QMessageBox.warning(self, "Cannot set owner", str(exc))
+            self._populate_owner()
+            return
+        self.bus.changed.emit()
 
     def _update_default_payer_visibility(self) -> None:
         self.default_payer_holder.setVisible(
@@ -380,12 +417,14 @@ class SettingsPage(QWidget):
     def refresh(self) -> None:
         participants = self.service.participants.list_ordered(self._participant_order)
         self._populate_default_payers()
+        self._populate_owner()
         try:
             balance_rows, _ = self.service.balance_report()
         except ValidationError:
             balance_rows = []
         balances = {row.participant_id: row.net_paise for row in balance_rows}
 
+        owner_id = self.service.participants.owner_id()
         clear_table(self.people_table)
         self.people_table.setRowCount(len(participants))
         for row, participant in enumerate(participants):
@@ -393,7 +432,12 @@ class SettingsPage(QWidget):
                 row, 0, make_item(participant.name, data=participant.id)
             )
             self.people_table.setItem(
-                row, 1, make_item("Active" if participant.active else "Inactive")
+                row,
+                1,
+                make_item(
+                    ("Active" if participant.active else "Inactive")
+                    + (" · keeps this PocketLog" if participant.id == owner_id else "")
+                ),
             )
             self.people_table.setItem(
                 row, 2, money_item(balances.get(participant.id, 0), show_sign=True)

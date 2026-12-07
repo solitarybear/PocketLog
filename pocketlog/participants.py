@@ -92,6 +92,24 @@ class ParticipantRepository:
                 [(index, pid) for index, pid in enumerate(final)],
             )
 
+    # ----- owner ----------------------------------------------------------
+    def owner_id(self) -> int | None:
+        """The person who keeps this PocketLog ("you"), or None when not set."""
+        value = self.db.get_setting("owner_id")
+        if value is None:
+            return None
+        try:
+            owner = int(value)
+        except ValueError:
+            return None
+        exists = self.db.conn.execute("SELECT 1 FROM participants WHERE id = ?", (owner,)).fetchone()
+        return owner if exists else None
+
+    def set_owner_id(self, participant_id: int | None) -> None:
+        if participant_id is not None:
+            self.get(participant_id)
+        self.db.set_setting("owner_id", None if participant_id is None else str(int(participant_id)))
+
     def get(self, participant_id: int) -> Participant:
         row = self.db.conn.execute(
             "SELECT id, name, active FROM participants WHERE id = ?",

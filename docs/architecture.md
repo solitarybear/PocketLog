@@ -28,12 +28,15 @@ layers do not import Qt. This keeps the core logic testable without a display.
 
 ## Database
 
-SQLite stores six tables (schema version 3):
+SQLite stores seven tables (schema version 4):
 
 - `participants` — people, with an `active` flag instead of destructive deletes
   and a `sort_order` used by the custom participant order.
-- `expenses` — description, integer paise, date, payer, notes, split type and
-  nullable `credit_card_id` (NULL means savings account).
+- `expenses` — description, integer paise, date, payer, notes, split type,
+  nullable `credit_card_id` (NULL means savings account) and `hisaab_done`
+  (the expense has been told to everyone in it).
+- `app_settings` — key/value settings that belong to the database rather than
+  the computer, currently `owner_id` ("who keeps this PocketLog").
 - `expense_shares` — one row per participant sharing an expense, also integer
   paise. The primary key prevents duplicate shares.
 - `settlements` — repayments between two participants.
@@ -41,6 +44,8 @@ SQLite stores six tables (schema version 3):
 - `card_payments` — repayments to cards, deliberately excluded from expenses and
   participant settlement calculations. Card balances aggregate purchases minus repayments.
 
+Version-3 upgrades save a `pre-v4` snapshot before adding `hisaab_done`
+(existing expenses start as not shared) and `app_settings`.
 Version-2 upgrades likewise save a `pre-v3` snapshot before adding
 `participants.sort_order` (seeded alphabetically). Version-1 upgrades create a SQLite online-backup snapshot before an explicit
 transaction adds the new schema. Failed upgrades roll back the DDL. User-created
@@ -98,6 +103,19 @@ row signals, so pages only fill tables. `SectionStateStore` applies the
 `ExpensesPage` passes the ordered list to `ExpenseDialog`. When the expense
 list is filtered to one participant, `list_expenses()` also returns that
 person's share so the UI can show paid − share per expense.
+
+## Hisaab tracking and custom splits
+
+An expense counts as settled when `hisaab_done` is set or when it is
+*owner-only*: the owner (`ParticipantRepository.owner_id()`) paid and is the only
+sharer. Owner-only is computed in SQL at query time, so changing the owner
+applies to existing expenses immediately. `list_expenses(hisaab="pending" |
+"shared")` filters on that rule and `pending_hisaab_count()` feeds the Dashboard.
+
+`money.auto_balance(total, ids, fixed)` keeps the shares the user typed and
+splits the rest equally (`equal_split`) among everyone else, so the last
+untyped person receives the exact remainder. `ExpenseDialog` keeps the typed
+shares in `_manual`; clearing a cell or unticking a person removes them.
 
 ## Data location and migration
 

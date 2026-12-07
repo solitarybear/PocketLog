@@ -31,6 +31,7 @@ class Expense:
     shares: tuple[Share, ...] = field(default_factory=tuple)
     credit_card_id: int | None = None
     payment_name: str = "Savings account"
+    hisaab_done: bool = False
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,14 @@ class ExpenseSummary:
     payment_name: str = "Savings account"
     # Filled only when the list is filtered to one participant.
     participant_share_paise: int | None = None
+    # "Hisaab shared": everyone in the expense has been told about it.
+    hisaab_done: bool = False
+    # True when the owner paid and is the only sharer, so nobody needs telling.
+    owner_only: bool = False
+
+    @property
+    def hisaab_settled(self) -> bool:
+        return self.hisaab_done or self.owner_only
 
     def participant_net_paise(self, participant_id: int) -> int | None:
         """Paid minus own share for the filtered participant (positive = owed to them)."""

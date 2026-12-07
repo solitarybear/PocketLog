@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QTimer
+from functools import lru_cache
+from pathlib import Path
+
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -21,6 +25,7 @@ from ..money import format_inr
 from ..participants import ORDER_ALPHABETICAL, ORDER_MODES
 from ..reports import ALL_TIME, ReportService
 from .expense_dialog import ExpenseDialog
+from .expense_details import ExpenseSharesPopup
 from .period_filter import PeriodFilterWidget
 from .widgets import (
     DataBus,
@@ -34,6 +39,22 @@ from .widgets import (
     row_id,
     selected_row,
 )
+
+
+HISAAB_COL = 7
+DETAILS_COL = 8
+HISAAB_FILTERS = (
+    (None, "Hisaab: all"),
+    ("pending", "Hisaab: not shared"),
+    ("shared", "Hisaab: shared"),
+)
+# Soft red wash for expenses whose hisaab is not shared yet; readable in both themes.
+PENDING_TINT = QColor(224, 27, 36, 34)
+
+
+@lru_cache(maxsize=None)
+def _icon(name: str) -> QIcon:
+    return QIcon(str(Path(__file__).resolve().parent / "assets" / name))
 
 
 class ExpensesPage(QWidget):
@@ -80,15 +101,25 @@ class ExpensesPage(QWidget):
         self.sort_combo = QComboBox()
         for key in SORT_OPTIONS:
             self.sort_combo.addItem(SORT_LABELS[key], key)
+        self.hisaab_combo = QComboBox()
+        for key, label in HISAAB_FILTERS:
+            self.hisaab_combo.addItem(label, key)
+        self.hisaab_combo.setToolTip("Show only expenses you still need to tell people about, or only shared ones.")
+        self.mark_shared_button = QPushButton("Mark shown as shared")
+        self.mark_shared_button.setObjectName("secondary")
+        self.mark_shared_button.setToolTip("Mark every listed expense whose hisaab is not shared yet as shared.")
         search_row.addWidget(self.search_edit, 1)
+        search_row.addWidget(self.hisaab_combo)
         search_row.addWidget(QLabel("Sort"))
         search_row.addWidget(self.sort_combo)
+        search_row.addWidget(self.mark_shared_button)
         layout.addLayout(search_row)
 
         self.table = QTableWidget()
         configure_table(
             self.table,
-            ["Date", "Description", "Amount", "Net", "Paid by", "Shared with", "Payment method"],
+            ["Date", "Description", "Amount", "Net", "Paid by", "Shared with", "Payment method",
+             "Hisaab", ""],
         )
         header_view = self.table.horizontalHeader()
         header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
@@ -100,6 +131,13 @@ class ExpensesPage(QWidget):
         header_view.resizeSection(5, 180)
         header_view.setSectionResizeMode(6, QHeaderView.ResizeMode.Interactive)
         header_view.resizeSection(6, 170)
+        header_view.setSectionResizeMode(HISAAB_COL, QHeaderView.ResizeMode.Fixed)
+        header_view.resizeSection(HISAAB_COL, 78)
+        header_view.setSectionResizeMode(DETAILS_COL, QHeaderView.ResizeMode.Fixed)
+        header_view.resizeSection(DETAILS_COL, 44)
+        self.table.setIconSize(QSize(18, 18))
+        self.table.horizontalHeaderItem(HISAAB_COL).setToolTip(
+            "Click the icon to mark whether everyone in the expense has been told.")
         self.table.setColumnHidden(3, True)
         self.participant_note = QLabel("")
         self.participant_note.setObjectName("muted")
@@ -119,6 +157,10 @@ class ExpensesPage(QWidget):
 
         self.search_edit.textChanged.connect(lambda _: self.search_timer.start())
         self.sort_combo.currentIndexChanged.connect(self.refresh)
+        self.hisaab_combo.currentIndexChanged.connect(self.refresh)
+        self.mark_shared_button.clicked.connect(self.mark_shown_shared)
+        self.table.cellClicked.connect(self._cell_clicked)
+        self._expenses = []
         self.add_button.clicked.connect(self.add_expense)
         self.edit_button.clicked.connect(self.edit_expense)
         self.delete_button.clicked.connect(self.delete_expense)
@@ -148,7 +190,9 @@ class ExpensesPage(QWidget):
             participant_id=participant_id,
             search=self.search_edit.text(),
             sort=self.sort_combo.currentData(),
+            hisaab=self.hisaab_combo.currentData(),
         )
+        self._expenses = expenses
         clear_table(self.table)
         self.table.setColumnHidden(3, person is None)
         if person is not None:
@@ -161,6 +205,7 @@ class ExpensesPage(QWidget):
         self.table.setRowCount(len(expenses))
         total = 0
         person_total = 0
+        pending = 0
         for row, expense in enumerate(expenses):
             total += expense.amount_paise
             if person is not None:
@@ -189,14 +234,94 @@ class ExpensesPage(QWidget):
                 6,
                 make_item(expense.payment_name, tooltip=expense.payment_name),
             )
+            self.table.setItem(row, HISAAB_COL, self._hisaab_item(expense))
+            details = make_item("", tooltip="Show everyone's share")
+            details.setIcon(_icon("row-details.svg"))
+            details.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.table.setItem(row, DETAILS_COL, details)
+            if not expense.hisaab_settled:
+                pending += 1
+                for column in range(self.table.columnCount()):
+                    item = self.table.item(row, column)
+                    if item is not None:
+                        item.setBackground(PENDING_TINT)
         footer = (
             f"{len(expenses)} expense{'s' if len(expenses) != 1 else ''} · "
             f"Total {format_inr(total)} · {period.label}"
         )
         if person is not None:
             footer += f" · {person} net {format_inr(person_total, show_sign=True)}"
+        if pending:
+            footer += f" · {pending} not shared yet (red)"
         self.footer.setText(footer)
+        self.mark_shared_button.setEnabled(pending > 0)
         self._update_buttons()
+
+    @staticmethod
+    def _hisaab_item(expense):
+        item = make_item("")
+        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        if expense.owner_only:
+            item.setIcon(_icon("hisaab-solo.svg"))
+            item.setToolTip("Only you paid and shared this, so there is nobody to tell.")
+        elif expense.hisaab_done:
+            item.setIcon(_icon("hisaab-done.svg"))
+            item.setToolTip("Hisaab shared with everyone. Click to mark it as not shared.")
+        else:
+            item.setIcon(_icon("hisaab-pending.svg"))
+            item.setToolTip("Hisaab not shared yet. Click once you have told everyone.")
+        return item
+
+    def _cell_clicked(self, row: int, column: int) -> None:
+        if not 0 <= row < len(self._expenses):
+            return
+        expense = self._expenses[row]
+        if column == HISAAB_COL:
+            self.toggle_hisaab(expense.id)
+        elif column == DETAILS_COL:
+            self.show_shares(row)
+
+    def toggle_hisaab(self, expense_id: int) -> None:
+        summary = next((e for e in self._expenses if e.id == expense_id), None)
+        if summary is None or summary.owner_only:
+            return
+        self.service.expenses.set_hisaab_done(expense_id, not summary.hisaab_done)
+        self.bus.changed.emit()
+        for row in range(self.table.rowCount()):
+            if row_id(self.table, row) == expense_id:
+                self.table.selectRow(row)
+                break
+
+    def show_shares(self, row: int) -> ExpenseSharesPopup | None:
+        summary = self._expenses[row]
+        try:
+            expense = self.service.expenses.get(summary.id)
+        except ValidationError as exc:
+            QMessageBox.warning(self, "Cannot open expense", str(exc))
+            self.refresh()
+            return None
+        popup = ExpenseSharesPopup(expense, summary.hisaab_settled, summary.owner_only, self)
+        rect = self.table.visualItemRect(self.table.item(row, DETAILS_COL))
+        anchor = self.table.viewport().mapToGlobal(QPoint(rect.right(), rect.bottom() + 2))
+        popup.show_at(anchor)
+        return popup
+
+    def mark_shown_shared(self) -> None:
+        ids = [e.id for e in self._expenses if not e.hisaab_settled]
+        if not ids:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Mark hisaab as shared?",
+            f"Mark {len(ids)} listed expense{'s' if len(ids) != 1 else ''} as shared with everyone?\n\n"
+            "You can undo any of them later by clicking its icon in the Hisaab column.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.service.expenses.set_hisaab_done(ids, True)
+        self.bus.changed.emit()
 
     def _current_id(self) -> int | None:
         row = selected_row(self.table)

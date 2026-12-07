@@ -6,6 +6,7 @@ from .db import Database
 from .errors import NotFoundError, ValidationError
 from .models import Expense, ExpenseSummary, Share
 from .money import validate_split
+from .participants import ParticipantRepository
 
 SORT_OPTIONS = {
     "date_desc": "e.expense_date DESC, e.id DESC",
@@ -68,6 +69,7 @@ class ExpenseRepository:
         notes: str = "",
         split_type: str = "equal",
         credit_card_id: int | None = None,
+        hisaab_done: bool = False,
     ) -> int:
         values = self._prepare(
             description, amount_paise, expense_date, payer_id, shares, notes, split_type, credit_card_id
@@ -75,8 +77,8 @@ class ExpenseRepository:
         with self.db.transaction() as conn:
             cursor = conn.execute(
                 "INSERT INTO expenses "
-                "(description, amount_paise, expense_date, payer_id, notes, split_type, credit_card_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "(description, amount_paise, expense_date, payer_id, notes, split_type, "
+                "credit_card_id, hisaab_done) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     values["description"],
                     values["amount_paise"],
@@ -85,6 +87,7 @@ class ExpenseRepository:
                     values["notes"],
                     values["split_type"],
                     values["credit_card_id"],
+                    1 if hisaab_done else 0,
                 ),
             )
             expense_id = int(cursor.lastrowid)
@@ -109,8 +112,11 @@ class ExpenseRepository:
         notes: str = "",
         split_type: str = "equal",
         credit_card_id: int | None = None,
+        hisaab_done: bool | None = None,
     ) -> None:
         existing = self.get(expense_id)
+        if hisaab_done is None:
+            hisaab_done = existing.hisaab_done
         values = self._prepare(
             description, amount_paise, expense_date, payer_id, shares, notes, split_type, credit_card_id,
             allowed_archived_card=existing.credit_card_id,
@@ -119,7 +125,7 @@ class ExpenseRepository:
             conn.execute(
                 "UPDATE expenses SET description = ?, amount_paise = ?, "
                 "expense_date = ?, payer_id = ?, notes = ?, split_type = ?, credit_card_id = ?, "
-                "updated_at = datetime('now') WHERE id = ?",
+                "hisaab_done = ?, updated_at = datetime('now') WHERE id = ?",
                 (
                     values["description"],
                     values["amount_paise"],
@@ -128,6 +134,7 @@ class ExpenseRepository:
                     values["notes"],
                     values["split_type"],
                     values["credit_card_id"],
+                    1 if hisaab_done else 0,
                     expense_id,
                 ),
             )
@@ -149,11 +156,48 @@ class ExpenseRepository:
             if cursor.rowcount == 0:
                 raise NotFoundError("Expense not found.")
 
+    def set_hisaab_done(self, expense_ids, done: bool = True) -> int:
+        """Mark one or many expenses as shared with everyone (or not). Returns rows changed."""
+        if isinstance(expense_ids, int):
+            expense_ids = [expense_ids]
+        ids = [int(i) for i in expense_ids]
+        if not ids:
+            return 0
+        with self.db.transaction() as conn:
+            changed = 0
+            for start in range(0, len(ids), 500):
+                chunk = ids[start:start + 500]
+                marks = ",".join("?" for _ in chunk)
+                changed += conn.execute(
+                    f"UPDATE expenses SET hisaab_done = ? WHERE id IN ({marks})",
+                    [1 if done else 0, *chunk],
+                ).rowcount
+        return changed
+
+    def _owner_only_sql(self) -> tuple[str, list]:
+        """SQL flag: the owner paid and is the only sharer (nothing to tell anyone)."""
+        owner = ParticipantRepository(self.db).owner_id()
+        if owner is None:
+            return "0", []
+        return (
+            "(e.payer_id = ? AND NOT EXISTS (SELECT 1 FROM expense_shares os "
+            "WHERE os.expense_id = e.id AND os.participant_id <> ?))",
+            [owner, owner],
+        )
+
+    def pending_hisaab_count(self) -> int:
+        owner_sql, owner_params = self._owner_only_sql()
+        row = self.db.conn.execute(
+            f"SELECT COUNT(*) FROM expenses e WHERE e.hisaab_done = 0 AND NOT {owner_sql}",
+            owner_params,
+        ).fetchone()
+        return int(row[0])
+
     def get(self, expense_id: int) -> Expense:
         row = self.db.conn.execute(
             "SELECT e.id, e.description, e.amount_paise, e.expense_date, "
-            "e.payer_id, e.notes, e.split_type, e.credit_card_id, p.name AS payer_name, "
-            "COALESCE(c.name, 'Savings account') AS payment_name "
+            "e.payer_id, e.notes, e.split_type, e.credit_card_id, e.hisaab_done, "
+            "p.name AS payer_name, COALESCE(c.name, 'Savings account') AS payment_name "
             "FROM expenses e JOIN participants p ON p.id = e.payer_id "
             "LEFT JOIN credit_cards c ON c.id = e.credit_card_id "
             "WHERE e.id = ?",
@@ -178,6 +222,7 @@ class ExpenseRepository:
             split_type=row["split_type"],
             credit_card_id=row["credit_card_id"],
             payment_name=row["payment_name"],
+            hisaab_done=bool(row["hisaab_done"]),
             shares=tuple(
                 Share(r["participant_id"], r["name"], r["share_paise"])
                 for r in share_rows
@@ -199,9 +244,17 @@ class ExpenseRepository:
         search: str | None = None,
         sort: str = "date_desc",
         limit: int | None = None,
+        hisaab: str | None = None,
     ) -> list[ExpenseSummary]:
+        """List expenses. ``hisaab`` may be "pending" or "shared" to filter by
+        whether the expense has been told to everyone in it."""
         where, params = _date_clause("e.expense_date", start, end)
         clauses = [where] if where else []
+        owner_sql, owner_params = self._owner_only_sql()
+        if hisaab in ("pending", "shared"):
+            settled = f"(e.hisaab_done = 1 OR {owner_sql})"
+            clauses.append(settled if hisaab == "shared" else f"NOT {settled}")
+            params.extend(owner_params)
         if participant_id is not None:
             clauses.append(
                 "(e.payer_id = ? OR EXISTS ("
@@ -231,10 +284,12 @@ class ExpenseRepository:
                 "WHERE ps.expense_id = e.id AND ps.participant_id = ?), 0) AS participant_share, "
             )
             select_params.append(participant_id)
+        share_sql += f"{owner_sql} AS owner_only, "
+        select_params.extend(owner_params)
         rows = self.db.conn.execute(
             "SELECT e.id, e.description, e.amount_paise, e.expense_date, "
-            "e.payer_id, e.notes, e.split_type, e.credit_card_id, p.name AS payer_name, "
-            "COALESCE(c.name, 'Savings account') AS payment_name, "
+            "e.payer_id, e.notes, e.split_type, e.credit_card_id, e.hisaab_done, "
+            "p.name AS payer_name, COALESCE(c.name, 'Savings account') AS payment_name, "
             + share_sql +
             "(SELECT group_concat(name, ', ') FROM (SELECT sp.name FROM expense_shares ss "
             "JOIN participants sp ON sp.id = ss.participant_id WHERE ss.expense_id = e.id "
@@ -261,6 +316,8 @@ class ExpenseRepository:
                 credit_card_id=r["credit_card_id"],
                 payment_name=r["payment_name"],
                 participant_share_paise=r["participant_share"],
+                hisaab_done=bool(r["hisaab_done"]),
+                owner_only=bool(r["owner_only"]),
             )
             for r in rows
         ]

@@ -195,6 +195,11 @@ def stylesheet(theme: str = "light") -> str:
         border: 1px solid {c["border"]};
     }}
     QToolButton#sectionTool:disabled {{ background: transparent; border: none; }}
+    QFrame#sharesPopup {{
+        background: {c["card"]};
+        border: 1px solid {c["border"]};
+        border-radius: 10px;
+    }}
 
     QLineEdit, QComboBox, QDateEdit, QSpinBox, QTextEdit {{
         background: {c["input"]};

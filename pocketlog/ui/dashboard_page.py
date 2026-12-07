@@ -159,7 +159,10 @@ class DashboardPage(QWidget):
         self.total_value.setText(format_inr(report.total_paise))
         self.total_hint.setText(period.label)
         self.count_value.setText(str(report.expense_count))
-        self.count_hint.setText(period.label)
+        pending = self.service.expenses.pending_hisaab_count()
+        self.count_hint.setText(
+            f"{period.label} · {pending} hisaab pending" if pending else period.label
+        )
         receivable = sum(r.closing_paise for r in report.rows if r.closing_paise > 0)
         payable = -sum(r.closing_paise for r in report.rows if r.closing_paise < 0)
         self.receive_value.setText(format_inr(receivable))

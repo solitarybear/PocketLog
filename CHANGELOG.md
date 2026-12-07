@@ -1,3 +1,20 @@
+# v2.3.0 — 8 December 2026
+
+- Hisaab shared mark on every expense: a clickable icon in a new *Hisaab*
+  column, red rows for expenses not yet told to everyone, a filter, a "Mark
+  shown as shared" action, a tick box in the expense form and a pending count on
+  the Dashboard.
+- Settings → Participants → "Who keeps this PocketLog": expenses the owner paid
+  for alone and only for themself count as shared automatically.
+- Drop-down at the end of each expense row showing every person's share, paid
+  amount and net.
+- Custom split now starts equal and re-shares whatever is left among the people
+  you have not typed an amount for; "Reset to equal" starts over.
+- Schema version 4 adds `expenses.hisaab_done` and an `app_settings` table;
+  upgrades keep a pre-v4 backup.
+- CI uses the Node 24 versions of the GitHub Actions it relies on.
+- README screenshots.
+
 # v2.2.0 — 5 December 2026
 
 - Windows support: data in `%APPDATA%\PocketLog`, Windows font and taskbar

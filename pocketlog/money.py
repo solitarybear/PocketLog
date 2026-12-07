@@ -119,3 +119,21 @@ def validate_split(total_paise: int, shares: dict[int, int]) -> None:
         else:
             message = f"Shares exceed the total by {format_inr(-difference)}."
         raise ValidationError(f"Custom shares must add up to the total. {message}")
+
+
+def auto_balance(total_paise: int, participant_ids, fixed: dict[int, int]) -> dict[int, int]:
+    """Custom split helper: keep the shares the user typed, share the rest equally.
+
+    ``fixed`` holds the shares the user entered themself. Everyone else in
+    ``participant_ids`` gets an equal part of what is left, so the last person
+    without a typed share always receives exactly the remainder. When the typed
+    shares already reach or pass the total, the others get zero.
+    """
+    ids = [int(pid) for pid in dict.fromkeys(participant_ids)]
+    kept = {pid: int(fixed[pid]) for pid in ids if pid in fixed}
+    others = [pid for pid in ids if pid not in kept]
+    result = dict(kept)
+    if others:
+        left = max(0, int(total_paise) - sum(kept.values()))
+        result.update(equal_split(left, others))
+    return result

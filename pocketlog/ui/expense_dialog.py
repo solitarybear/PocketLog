@@ -6,6 +6,7 @@ from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QDateEdit,
     QDialog,
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
 from ..errors import ValidationError
 from ..models import Expense, Participant
 from ..money import (
+    auto_balance,
     equal_split,
     format_inr,
     parse_paise,
@@ -60,6 +62,9 @@ class ExpenseDialog(QDialog):
         self.saved = False
         self._updating = True
         self._rows: dict[int, int] = {}
+        # Custom split: shares the user typed themself. Everyone else selected
+        # shares what is left equally, so the last one gets the remainder.
+        self._manual: dict[int, int] = {}
 
         self.setWindowTitle("Edit expense" if expense else "Add expense")
         self.setMinimumWidth(760)
@@ -138,8 +143,12 @@ class ExpenseDialog(QDialog):
         self.select_all_button.setObjectName("secondary")
         self.clear_button = QPushButton("Clear")
         self.clear_button.setObjectName("secondary")
+        self.reset_split_button = QPushButton("Reset to equal")
+        self.reset_split_button.setObjectName("secondary")
+        self.reset_split_button.setToolTip("Forget the amounts you typed and split equally again.")
         selection_row.addWidget(selection_hint)
         selection_row.addStretch(1)
+        selection_row.addWidget(self.reset_split_button)
         selection_row.addWidget(self.select_all_button)
         selection_row.addWidget(self.clear_button)
         split_layout.addLayout(selection_row)
@@ -187,6 +196,12 @@ class ExpenseDialog(QDialog):
         self.notes_edit.setFixedHeight(70)
         root.addWidget(notes_label)
         root.addWidget(self.notes_edit)
+        self.hisaab_check = QCheckBox("Hisaab shared: everyone in this expense has been told")
+        self.hisaab_check.setToolTip(
+            "Tick once you have sent this expense to the people in it. "
+            "Unshared expenses are shown in red on the Expenses page."
+        )
+        root.addWidget(self.hisaab_check)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save
@@ -287,8 +302,11 @@ class ExpenseDialog(QDialog):
                 self.participants_table.item(row, 1).setCheckState(
                     Qt.CheckState.Checked
                 )
+        self.hisaab_check.setChecked(expense.hisaab_done)
         if expense.split_type == "custom":
             self.custom_radio.setChecked(True)
+            # Saved custom shares are kept as typed until the user changes them.
+            self._manual = dict(selected)
             for participant_id, share in selected.items():
                 row = self._rows.get(participant_id)
                 if row is not None:
@@ -306,6 +324,7 @@ class ExpenseDialog(QDialog):
         self.participants_table.cellClicked.connect(self._cell_clicked)
         self.select_all_button.clicked.connect(self._select_all)
         self.clear_button.clicked.connect(self._clear_selection)
+        self.reset_split_button.clicked.connect(self._reset_split)
 
     def _mode_changed(self) -> None:
         if self._updating:
@@ -318,14 +337,22 @@ class ExpenseDialog(QDialog):
         custom = self.custom_radio.isChecked()
         self.custom_summary.setVisible(custom)
         self.custom_remaining.setVisible(custom)
+        self.reset_split_button.setVisible(custom)
         self._apply_share_flags()
         if custom:
-            self._set_equal_reference()
-            self._update_custom_summary()
+            self._rebalance()
         else:
             self._recompute()
 
     def _apply_share_flags(self) -> None:
+        # Changing flags emits itemChanged; that is not a user edit.
+        blocked = self.participants_table.blockSignals(True)
+        try:
+            self._apply_share_flags_now()
+        finally:
+            self.participants_table.blockSignals(blocked)
+
+    def _apply_share_flags_now(self) -> None:
         custom = self.custom_radio.isChecked()
         for participant_id, row in self._rows.items():
             item = self.participants_table.item(row, 2)
@@ -360,23 +387,47 @@ class ExpenseDialog(QDialog):
         self._updating = False
 
     def _convert_equal_to_custom(self) -> None:
+        self._manual.clear()
+        self._rebalance()
+
+    def _reset_split(self) -> None:
+        self._manual.clear()
+        self._rebalance()
+
+    def _rebalance(self) -> None:
+        """Custom split: keep typed shares, split the rest equally among the others."""
+        if not self.custom_radio.isChecked():
+            return
         total = self._try_total()
         selected = self._selected_ids()
-        if total is None or total < 0 or not selected:
+        self._manual = {pid: v for pid, v in self._manual.items() if pid in selected}
+        shares = auto_balance(total, selected, self._manual) if total is not None and total >= 0 and selected else {}
+        table = self.participants_table
+        table.blockSignals(True)
+        try:
             for participant_id, row in self._rows.items():
-                current = self.participants_table.item(row, 2).text()
-                try:
-                    value = parse_paise(current)
-                except ValidationError:
-                    continue
-                self._set_share_text(row, plain_amount(value))
-            return
-        split = equal_split(total, selected)
-        for participant_id, row in self._rows.items():
-            if participant_id in split:
-                self._set_share_text(row, plain_amount(split[participant_id]))
-            else:
-                self._set_share_text(row, "—")
+                item = table.item(row, 2)
+                font = item.font()
+                if participant_id not in selected:
+                    item.setText("—")
+                    font.setItalic(False)
+                    font.setBold(False)
+                    item.setToolTip("")
+                elif participant_id in self._manual:
+                    item.setText(plain_amount(self._manual[participant_id]))
+                    font.setItalic(False)
+                    font.setBold(True)
+                    item.setToolTip("Typed by you. Clear it to share the rest equally again.")
+                else:
+                    item.setText(plain_amount(shares[participant_id]) if participant_id in shares else "")
+                    font.setItalic(True)
+                    font.setBold(False)
+                    item.setToolTip("Worked out for you: what is left, shared equally. Type to change it.")
+                item.setFont(font)
+        finally:
+            table.blockSignals(False)
+        self._set_equal_reference()
+        self._update_custom_summary()
 
     def _recompute(self) -> None:
         if self._updating:
@@ -387,8 +438,7 @@ class ExpenseDialog(QDialog):
         selected = self._selected_ids()
         if self.custom_radio.isChecked():
             self._updating = False
-            self._set_equal_reference()
-            self._update_custom_summary()
+            self._rebalance()
             return
         if total is None or total <= 0:
             for participant_id, row in self._rows.items():
@@ -432,11 +482,10 @@ class ExpenseDialog(QDialog):
             )
             return
         base, remainder = divmod(total, len(selected))
-        text = f"Equal split reference: {format_inr(base)} each."
-        if remainder:
-            text += (
-                f" {remainder} paise of remainder would go to the first participants."
-            )
+        text = (
+            f"Equal split would be {format_inr(base)} each. Type an amount for "
+            "anyone and what is left is shared equally by the others (bold = typed by you)."
+        )
         self.equal_info.setText(text)
 
     def _update_custom_summary(self) -> None:
@@ -493,26 +542,12 @@ class ExpenseDialog(QDialog):
         self._updating = False
 
     def _ensure_share(self, row: int) -> None:
-        if not self.custom_radio.isChecked():
-            return
-        share_item = self.participants_table.item(row, 2)
-        try:
-            parse_paise(share_item.text())
-            return
-        except ValidationError:
-            pass
-        participant_id = self.participants_table.item(row, 0).data(
-            Qt.ItemDataRole.UserRole
-        )
-        total = self._try_total()
-        selected = self._selected_ids()
-        if total is not None and total >= 0 and selected:
-            share = equal_split(total, selected).get(participant_id, 0)
-            self._set_share_text(row, plain_amount(share))
-        else:
-            self._set_share_text(row, "0.00")
+        self._rebalance()
 
     def _set_row_checked(self, row: int, checked: bool) -> None:
+        if not checked:
+            participant_id = self.participants_table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+            self._manual.pop(participant_id, None)
         self._updating = True
         self.participants_table.item(row, 1).setCheckState(
             Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
@@ -531,6 +566,8 @@ class ExpenseDialog(QDialog):
             self._toggle_row(row)
 
     def _set_all(self, checked: bool) -> None:
+        if not checked:
+            self._manual.clear()
         self._updating = True
         for row in self._rows.values():
             self.participants_table.item(row, 1).setCheckState(
@@ -553,12 +590,26 @@ class ExpenseDialog(QDialog):
             return
         row = item.row()
         column = item.column()
+        participant_id = self.participants_table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+        if column == 2 and self.custom_radio.isChecked():
+            text = item.text().strip()
+            if not text or text == "—":
+                self._manual.pop(participant_id, None)
+            else:
+                try:
+                    value = parse_paise(text)
+                except ValidationError:
+                    self._update_custom_summary()
+                    return
+                if value < 0:
+                    self._update_custom_summary()
+                    return
+                self._manual[participant_id] = value
+            self._rebalance()
+            return
         if column == 1:
-            if (
-                self.custom_radio.isChecked()
-                and item.checkState() == Qt.CheckState.Checked
-            ):
-                self._ensure_share(row)
+            if item.checkState() != Qt.CheckState.Checked:
+                self._manual.pop(participant_id, None)
             self._apply_share_flags()
         self._recompute()
 
@@ -608,6 +659,7 @@ class ExpenseDialog(QDialog):
                     notes,
                     split_type,
                     credit_card_id=self.payment_combo.currentData(),
+                    hisaab_done=self.hisaab_check.isChecked(),
                 )
             else:
                 self.service.expenses.update(
@@ -620,6 +672,7 @@ class ExpenseDialog(QDialog):
                     notes,
                     split_type,
                     credit_card_id=self.payment_combo.currentData(),
+                    hisaab_done=self.hisaab_check.isChecked(),
                 )
         except (ValidationError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Cannot save expense", str(exc))

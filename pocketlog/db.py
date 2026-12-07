@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS participants (
@@ -133,6 +133,21 @@ class Database:
                     "(lower(p2.name) = lower(participants.name) AND p2.id < participants.id))"
                 )
                 conn.execute("PRAGMA user_version = 3")
+        if version < 4:
+            if version == 3 and self.path != ":memory:":
+                self.backup(f"{self.path}.pre-v4-{datetime.now():%Y%m%d-%H%M%S-%f}.db")
+            with self.transaction() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                # Whether the expense has been told to everyone in it ("hisaab
+                # shared"). Existing expenses start as not shared; the Expenses
+                # page can mark many at once.
+                conn.execute("ALTER TABLE expenses ADD COLUMN hisaab_done "
+                             "INTEGER NOT NULL DEFAULT 0 CHECK (hisaab_done IN (0, 1))")
+                # Small key/value store for settings that belong to this
+                # database rather than this computer (e.g. the owner).
+                conn.execute("CREATE TABLE app_settings (key TEXT PRIMARY KEY, "
+                             "value TEXT NOT NULL)")
+                conn.execute("PRAGMA user_version = 4")
 
     @contextmanager
     def transaction(self):
@@ -159,6 +174,21 @@ class Database:
         except Exception:
             destination.unlink(missing_ok=True)
             raise
+
+    def get_setting(self, key: str, default: str | None = None) -> str | None:
+        row = self.conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row is not None else default
+
+    def set_setting(self, key: str, value: str | None) -> None:
+        with self.transaction() as conn:
+            if value is None:
+                conn.execute("DELETE FROM app_settings WHERE key = ?", (key,))
+            else:
+                conn.execute(
+                    "INSERT INTO app_settings (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (key, value),
+                )
 
     def close(self) -> None:
         self.conn.close()

@@ -92,6 +92,8 @@ def test_v2_database_upgrades_with_backup(tmp_path):
     db.conn.commit()
     with db.transaction() as conn:
         conn.execute("ALTER TABLE participants DROP COLUMN sort_order")
+        conn.execute("ALTER TABLE expenses DROP COLUMN hisaab_done")
+        conn.execute("DROP TABLE app_settings")
         conn.execute("PRAGMA user_version = 2")
     db.close()
     upgraded = Database(path)

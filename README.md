@@ -8,6 +8,10 @@ whom.
 There is no account, no cloud service and no network access. Everything is
 stored in one SQLite database in your user folder.
 
+![Expenses page: unshared expenses in red, hisaab icons and the share drop-down](docs/screenshots/expenses.png)
+
+![Dashboard in the dark theme](docs/screenshots/dashboard-dark.png)
+
 ## Quick start: download and run (no Python needed)
 
 Open the [Releases page](https://github.com/solitarybear/PocketLog/releases) and
@@ -113,6 +117,31 @@ open the upgraded database; its pre-upgrade backup remains compatible.
 
 Databases upgrade to schema version 3 automatically; a `*.pre-v3-<timestamp>.db`
 backup is saved beside a version-2 database first.
+
+## Hisaab tracking and smarter splits (v2.3)
+
+- **Hisaab shared mark.** Each expense has an icon in the *Hisaab* column. A red
+  paper plane (and a red row) means you still need to tell the people in it;
+  click it once you have, and it turns green. Click again to undo. The expense
+  form has the same tick box. Filter the list with **Hisaab: not shared**, and use
+  **Mark shown as shared** to mark everything listed at once (handy right after
+  upgrading, when every older expense starts as not shared). The Dashboard shows
+  how many are still pending.
+- **Who keeps this PocketLog** (Settings → Participants). Optional, default
+  *Nobody*. When set, an expense that this person paid for and is the only one
+  sharing is shown as settled automatically (grey person icon), because there
+  is nobody else to tell.
+- **Everyone's share at a glance.** The drop-down arrow at the right end of every
+  expense opens a small window listing each person's share, what they paid and
+  their net (green + owed, red − owes), without opening or filtering.
+- **Custom split that balances itself.** Choosing *Custom split* starts with an
+  equal split. Type an amount for anyone and what is left is shared equally by
+  the people you have not typed for, so the last one always gets the exact
+  remainder. Typed amounts are bold; worked-out ones are italic. Clear a typed
+  amount to hand it back, or press **Reset to equal**.
+
+Databases upgrade to schema version 4 automatically; a `*.pre-v4-<timestamp>.db`
+backup is saved beside a version-3 database first.
 
 ## Requirements (running from source)
 
