@@ -16,6 +16,8 @@ class Share:
     participant_id: int
     participant_name: str
     share_paise: int
+    # Part of share_paise that is extra charges (delivery / convenience fee).
+    charge_paise: int = 0
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,8 @@ class Expense:
     credit_card_id: int | None = None
     payment_name: str = "Savings account"
     hisaab_done: bool = False
+    charges_paise: int = 0
+    charges_split: str = "equal"
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,7 @@ class ExpenseSummary:
     hisaab_done: bool = False
     # True when the owner paid and is the only sharer, so nobody needs telling.
     owner_only: bool = False
+    charges_paise: int = 0
 
     @property
     def hisaab_settled(self) -> bool:

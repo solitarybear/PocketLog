@@ -70,15 +70,21 @@ class ExpenseRepository:
         split_type: str = "equal",
         credit_card_id: int | None = None,
         hisaab_done: bool = False,
+        charges: dict[int, int] | None = None,
+        charges_split: str = "equal",
     ) -> int:
+        """``shares`` are full shares (summing to the amount); ``charges`` is the
+        part of each share that is extra charges, if any."""
         values = self._prepare(
-            description, amount_paise, expense_date, payer_id, shares, notes, split_type, credit_card_id
+            description, amount_paise, expense_date, payer_id, shares, notes, split_type, credit_card_id,
+            charges=charges, charges_split=charges_split,
         )
         with self.db.transaction() as conn:
             cursor = conn.execute(
                 "INSERT INTO expenses "
                 "(description, amount_paise, expense_date, payer_id, notes, split_type, "
-                "credit_card_id, hisaab_done) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "credit_card_id, hisaab_done, charges_paise, charges_split) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     values["description"],
                     values["amount_paise"],
@@ -88,14 +94,16 @@ class ExpenseRepository:
                     values["split_type"],
                     values["credit_card_id"],
                     1 if hisaab_done else 0,
+                    values["charges_paise"],
+                    values["charges_split"],
                 ),
             )
             expense_id = int(cursor.lastrowid)
             conn.executemany(
-                "INSERT INTO expense_shares (expense_id, participant_id, share_paise) "
-                "VALUES (?, ?, ?)",
+                "INSERT INTO expense_shares (expense_id, participant_id, share_paise, charge_paise) "
+                "VALUES (?, ?, ?, ?)",
                 [
-                    (expense_id, participant_id, share)
+                    (expense_id, participant_id, share, values["charges"].get(participant_id, 0))
                     for participant_id, share in values["shares"].items()
                 ],
             )
@@ -113,6 +121,8 @@ class ExpenseRepository:
         split_type: str = "equal",
         credit_card_id: int | None = None,
         hisaab_done: bool | None = None,
+        charges: dict[int, int] | None = None,
+        charges_split: str = "equal",
     ) -> None:
         existing = self.get(expense_id)
         if hisaab_done is None:
@@ -120,12 +130,13 @@ class ExpenseRepository:
         values = self._prepare(
             description, amount_paise, expense_date, payer_id, shares, notes, split_type, credit_card_id,
             allowed_archived_card=existing.credit_card_id,
+            charges=charges, charges_split=charges_split,
         )
         with self.db.transaction() as conn:
             conn.execute(
                 "UPDATE expenses SET description = ?, amount_paise = ?, "
                 "expense_date = ?, payer_id = ?, notes = ?, split_type = ?, credit_card_id = ?, "
-                "hisaab_done = ?, updated_at = datetime('now') WHERE id = ?",
+                "hisaab_done = ?, charges_paise = ?, charges_split = ?, updated_at = datetime('now') WHERE id = ?",
                 (
                     values["description"],
                     values["amount_paise"],
@@ -135,6 +146,8 @@ class ExpenseRepository:
                     values["split_type"],
                     values["credit_card_id"],
                     1 if hisaab_done else 0,
+                    values["charges_paise"],
+                    values["charges_split"],
                     expense_id,
                 ),
             )
@@ -142,10 +155,10 @@ class ExpenseRepository:
                 "DELETE FROM expense_shares WHERE expense_id = ?", (expense_id,)
             )
             conn.executemany(
-                "INSERT INTO expense_shares (expense_id, participant_id, share_paise) "
-                "VALUES (?, ?, ?)",
+                "INSERT INTO expense_shares (expense_id, participant_id, share_paise, charge_paise) "
+                "VALUES (?, ?, ?, ?)",
                 [
-                    (expense_id, participant_id, share)
+                    (expense_id, participant_id, share, values["charges"].get(participant_id, 0))
                     for participant_id, share in values["shares"].items()
                 ],
             )
@@ -197,6 +210,7 @@ class ExpenseRepository:
         row = self.db.conn.execute(
             "SELECT e.id, e.description, e.amount_paise, e.expense_date, "
             "e.payer_id, e.notes, e.split_type, e.credit_card_id, e.hisaab_done, "
+            "e.charges_paise, e.charges_split, "
             "p.name AS payer_name, COALESCE(c.name, 'Savings account') AS payment_name "
             "FROM expenses e JOIN participants p ON p.id = e.payer_id "
             "LEFT JOIN credit_cards c ON c.id = e.credit_card_id "
@@ -206,7 +220,7 @@ class ExpenseRepository:
         if row is None:
             raise NotFoundError("Expense not found.")
         share_rows = self.db.conn.execute(
-            "SELECT s.participant_id, p.name, s.share_paise "
+            "SELECT s.participant_id, p.name, s.share_paise, s.charge_paise "
             "FROM expense_shares s JOIN participants p ON p.id = s.participant_id "
             "WHERE s.expense_id = ? ORDER BY s.participant_id",
             (expense_id,),
@@ -223,8 +237,10 @@ class ExpenseRepository:
             credit_card_id=row["credit_card_id"],
             payment_name=row["payment_name"],
             hisaab_done=bool(row["hisaab_done"]),
+            charges_paise=row["charges_paise"],
+            charges_split=row["charges_split"],
             shares=tuple(
-                Share(r["participant_id"], r["name"], r["share_paise"])
+                Share(r["participant_id"], r["name"], r["share_paise"], r["charge_paise"])
                 for r in share_rows
             ),
         )
@@ -288,7 +304,7 @@ class ExpenseRepository:
         select_params.extend(owner_params)
         rows = self.db.conn.execute(
             "SELECT e.id, e.description, e.amount_paise, e.expense_date, "
-            "e.payer_id, e.notes, e.split_type, e.credit_card_id, e.hisaab_done, "
+            "e.payer_id, e.notes, e.split_type, e.credit_card_id, e.hisaab_done, e.charges_paise, "
             "p.name AS payer_name, COALESCE(c.name, 'Savings account') AS payment_name, "
             + share_sql +
             "(SELECT group_concat(name, ', ') FROM (SELECT sp.name FROM expense_shares ss "
@@ -318,6 +334,7 @@ class ExpenseRepository:
                 participant_share_paise=r["participant_share"],
                 hisaab_done=bool(r["hisaab_done"]),
                 owner_only=bool(r["owner_only"]),
+                charges_paise=r["charges_paise"],
             )
             for r in rows
         ]
@@ -372,6 +389,8 @@ class ExpenseRepository:
         split_type: str,
         credit_card_id: int | None,
         allowed_archived_card: int | None = None,
+        charges: dict[int, int] | None = None,
+        charges_split: str = "equal",
     ) -> dict:
         if credit_card_id is not None:
             if type(credit_card_id) is not int:
@@ -402,6 +421,20 @@ class ExpenseRepository:
                 raise ValidationError("Each share must be a whole number of paise.")
             normalized_shares[participant_id] = share
         validate_split(amount_paise, normalized_shares)
+        if charges_split not in ("equal", "proportional"):
+            raise ValidationError("Invalid charges split.")
+        normalized_charges: dict[int, int] = {}
+        for participant_id, charge in (charges or {}).items():
+            if participant_id not in normalized_shares:
+                raise ValidationError("Charges can only go to people sharing the expense.")
+            if not isinstance(charge, int) or isinstance(charge, bool):
+                raise ValidationError("Each charge must be a whole number of paise.")
+            normalized_charges[participant_id] = charge
+        charges_paise = sum(normalized_charges.values())
+        if not 0 <= charges_paise < amount_paise:
+            raise ValidationError("Extra charges must be zero or more and less than the amount.")
+        if any(normalized_shares[pid] < charge for pid, charge in normalized_charges.items()):
+            raise ValidationError("Extra charges cannot be more than a person's share.")
         payer = self.db.conn.execute(
             "SELECT 1 FROM participants WHERE id = ?", (payer_id,)
         ).fetchone()
@@ -423,4 +456,7 @@ class ExpenseRepository:
             "split_type": split_type,
             "shares": normalized_shares,
             "credit_card_id": credit_card_id,
+            "charges": normalized_charges,
+            "charges_paise": charges_paise,
+            "charges_split": charges_split,
         }

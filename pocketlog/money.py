@@ -137,3 +137,41 @@ def auto_balance(total_paise: int, participant_ids, fixed: dict[int, int]) -> di
         left = max(0, int(total_paise) - sum(kept.values()))
         result.update(equal_split(left, others))
     return result
+
+
+CHARGE_UNITS = {"rupee": 100, "paise": 1}
+
+
+def split_charges(
+    charges_paise: int,
+    base_shares: dict[int, int],
+    payer_id: int,
+    mode: str = "equal",
+    unit: int = 100,
+) -> dict[int, int]:
+    """Share extra charges (delivery / convenience fee) among the sharers.
+
+    ``mode`` "equal" splits per head; "proportional" by each person's base
+    share. Everyone except the absorber is rounded *up* to ``unit`` paise
+    (100 = whole rupees); the absorber (the payer when sharing, else the first
+    sharer by id) gets the exact rest, which may be negative.
+    E.g. ₹12 among five with whole rupees: four pay ₹3, the payer ₹0.
+    """
+    ids = sorted(base_shares)
+    if not ids:
+        raise ValidationError("Select at least one participant to share the expense.")
+    charges_paise = int(charges_paise)
+    if charges_paise <= 0:
+        return {pid: 0 for pid in ids}
+    weights = {pid: int(base_shares[pid]) for pid in ids}
+    if mode != "proportional" or sum(weights.values()) <= 0:
+        weights = {pid: 1 for pid in ids}
+    total_weight = sum(weights.values())
+    absorber = payer_id if payer_id in weights else ids[0]
+    result = {
+        pid: -(-charges_paise * weights[pid] // (total_weight * unit)) * unit
+        for pid in ids
+        if pid != absorber
+    }
+    result[absorber] = charges_paise - sum(result.values())
+    return result

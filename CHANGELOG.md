@@ -2,6 +2,13 @@
 
 - Expenses are grouped by date when sorted by date: a header row per day shows
   the day, how many expenses it has and their total.
+- Extra charges (delivery / convenience / service fee) in the expense form,
+  shared equally or by each person's share (%). Each person's part is rounded
+  up (whole rupees or paise, chosen in Settings → Expense defaults) and the
+  payer takes the difference. A *Charges* column appears on the Expenses page
+  and the row drop-down shows cost + charges = total.
+- Schema version 5 adds `expenses.charges_paise`, `expenses.charges_split` and
+  `expense_shares.charge_paise`; upgrades keep a pre-v5 backup.
 
 # v2.3.0 — 8 December 2026
 

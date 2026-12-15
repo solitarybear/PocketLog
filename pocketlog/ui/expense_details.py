@@ -52,26 +52,42 @@ class ExpenseSharesPopup(QFrame):
         meta = QLabel(
             f"{display_date(expense.expense_date)} · Paid by {expense.payer_name} "
             f"· {expense.payment_name} · {expense.split_type.title()} split"
+            + (f" · {format_inr(expense.charges_paise)} extra charges" if expense.charges_paise else "")
         )
         meta.setObjectName("muted")
         layout.addWidget(meta)
 
         rows = share_rows(expense)
         self.table = QTableWidget()
-        configure_table(self.table, ["Person", "Share", "Paid", "Net"], stretch_last=False)
+        # With extra charges each share reads cost + charges = total.
+        charges = {s.participant_name: s.charge_paise for s in expense.shares}
+        with_charges = bool(expense.charges_paise)
+        headers = ["Person", "Cost", "Charges", "Total", "Paid", "Net"] if with_charges else [
+            "Person", "Share", "Paid", "Net"]
+        configure_table(self.table, headers, stretch_last=False)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.setRowCount(len(rows))
         for row, (name, share, paid, net) in enumerate(rows):
-            self.table.setItem(row, 0, make_item(name))
-            self.table.setItem(row, 1, make_item(format_inr(share), align_right=True, bold=True))
-            self.table.setItem(row, 2, make_item(format_inr(paid), align_right=True))
-            self.table.setItem(row, 3, participant_net_item(net, paid, share, name))
+            items = [make_item(name)]
+            if with_charges:
+                charge = charges.get(name, 0)
+                items += [
+                    make_item(format_inr(share - charge), align_right=True),
+                    make_item(format_inr(charge), align_right=True),
+                ]
+            items += [
+                make_item(format_inr(share), align_right=True, bold=True),
+                make_item(format_inr(paid), align_right=True),
+                participant_net_item(net, paid, share, name),
+            ]
+            for column, item in enumerate(items):
+                self.table.setItem(row, column, item)
         self.table.setMinimumHeight(0)
         height = self.table.horizontalHeader().sizeHint().height() + 4
         height += sum(self.table.rowHeight(r) for r in range(len(rows)))
         self.table.setFixedHeight(min(height, 420))
-        self.table.setMinimumWidth(440)
+        self.table.setMinimumWidth(600 if with_charges else 440)
         layout.addWidget(self.table)
 
         if owner_only:

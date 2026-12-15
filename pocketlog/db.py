@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS participants (
@@ -148,6 +148,23 @@ class Database:
                 conn.execute("CREATE TABLE app_settings (key TEXT PRIMARY KEY, "
                              "value TEXT NOT NULL)")
                 conn.execute("PRAGMA user_version = 4")
+        if version < 5:
+            if version == 4 and self.path != ":memory:":
+                self.backup(f"{self.path}.pre-v5-{datetime.now():%Y%m%d-%H%M%S-%f}.db")
+            with self.transaction() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                # Extra charges (delivery / convenience fee) inside the amount.
+                # share_paise stays each person's full share; charge_paise is the
+                # part of it that is charges, and may be negative for the payer
+                # who absorbs the rounding.
+                conn.execute("ALTER TABLE expenses ADD COLUMN charges_paise "
+                             "INTEGER NOT NULL DEFAULT 0 CHECK (charges_paise >= 0)")
+                conn.execute("ALTER TABLE expenses ADD COLUMN charges_split "
+                             "TEXT NOT NULL DEFAULT 'equal' "
+                             "CHECK (charges_split IN ('equal', 'proportional'))")
+                conn.execute("ALTER TABLE expense_shares ADD COLUMN charge_paise "
+                             "INTEGER NOT NULL DEFAULT 0")
+                conn.execute("PRAGMA user_version = 5")
 
     @contextmanager
     def transaction(self):

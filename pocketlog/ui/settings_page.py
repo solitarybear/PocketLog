@@ -225,6 +225,24 @@ class SettingsPage(QWidget):
         default_payer_row.addWidget(self.default_payer_combo)
         default_payer_row.addStretch(1)
         defaults_layout.addWidget(self.default_payer_holder)
+
+        charges_row = QHBoxLayout()
+        charges_row.addWidget(QLabel("Extra charges per person"))
+        self.charges_unit_combo = QComboBox()
+        self.charges_unit_combo.addItem("Whole rupees (round up)", "rupee")
+        self.charges_unit_combo.addItem("Paise allowed", "paise")
+        unit_index = self.charges_unit_combo.findData(service.db.get_setting("charges_unit", "rupee"))
+        self.charges_unit_combo.setCurrentIndex(max(unit_index, 0))
+        charges_row.addWidget(self.charges_unit_combo)
+        charges_row.addStretch(1)
+        defaults_layout.addLayout(charges_row)
+        charges_hint = QLabel(
+            "How delivery / convenience charges are shared: each person's part is rounded "
+            "up to whole rupees or to the paisa, and the payer takes the difference."
+        )
+        charges_hint.setObjectName("muted")
+        charges_hint.setWordWrap(True)
+        defaults_layout.addWidget(charges_hint)
         layout.addWidget(defaults_card)
 
         data_card, data_layout = card_with_layout((18, 16, 18, 16))
@@ -271,6 +289,9 @@ class SettingsPage(QWidget):
         self.payer_mode_combo.currentIndexChanged.connect(self._payer_mode_selected)
         self.default_payer_combo.currentIndexChanged.connect(
             self._default_payer_selected
+        )
+        self.charges_unit_combo.currentIndexChanged.connect(
+            lambda _i: service.db.set_setting("charges_unit", self.charges_unit_combo.currentData())
         )
         self._update_default_payer_visibility()
         self.bus.changed.connect(self.refresh)

@@ -90,11 +90,14 @@ def test_v3_database_upgrades_to_v4_with_backup(tmp_path):
     with db.transaction() as conn:
         conn.execute("ALTER TABLE expenses DROP COLUMN hisaab_done")
         conn.execute("DROP TABLE app_settings")
+        conn.execute("ALTER TABLE expenses DROP COLUMN charges_paise")
+        conn.execute("ALTER TABLE expenses DROP COLUMN charges_split")
+        conn.execute("ALTER TABLE expense_shares DROP COLUMN charge_paise")
         conn.execute("PRAGMA user_version = 3")
     db.close()
     upgraded = Database(path)
     try:
-        assert upgraded.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 4
+        assert upgraded.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 5
         assert upgraded.conn.execute("SELECT hisaab_done FROM expenses").fetchone()[0] == 0
         assert upgraded.get_setting("owner_id") is None
     finally:

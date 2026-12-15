@@ -43,8 +43,9 @@ from .widgets import (
 )
 
 
-HISAAB_COL = 7
-DETAILS_COL = 8
+CHARGES_COL = 7
+HISAAB_COL = 8
+DETAILS_COL = 9
 HISAAB_FILTERS = (
     (None, "Hisaab: all"),
     ("pending", "Hisaab: not shared"),
@@ -129,7 +130,7 @@ class ExpensesPage(QWidget):
         configure_table(
             self.table,
             ["Date", "Description", "Amount", "Net", "Paid by", "Shared with", "Payment method",
-             "Hisaab", ""],
+             "Charges", "Hisaab", ""],
         )
         header_view = self.table.horizontalHeader()
         header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
@@ -141,6 +142,9 @@ class ExpensesPage(QWidget):
         header_view.resizeSection(5, 180)
         header_view.setSectionResizeMode(6, QHeaderView.ResizeMode.Interactive)
         header_view.resizeSection(6, 170)
+        header_view.setSectionResizeMode(CHARGES_COL, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeaderItem(CHARGES_COL).setToolTip(
+            "Delivery / convenience / service charges included in the amount.")
         header_view.setSectionResizeMode(HISAAB_COL, QHeaderView.ResizeMode.Fixed)
         header_view.resizeSection(HISAAB_COL, 78)
         header_view.setSectionResizeMode(DETAILS_COL, QHeaderView.ResizeMode.Fixed)
@@ -216,6 +220,7 @@ class ExpensesPage(QWidget):
         grouped = self.sort_combo.currentData() in DATE_SORTS
         # With date grouping the date lives in the header row, so hide the column.
         self.table.setColumnHidden(0, grouped)
+        self.table.setColumnHidden(CHARGES_COL, not any(e.charges_paise for e in expenses))
         self._row_expense = {}
         days: dict[date, list] = {}
         for expense in expenses:
@@ -259,6 +264,10 @@ class ExpensesPage(QWidget):
                 row,
                 6,
                 make_item(expense.payment_name, tooltip=expense.payment_name),
+            )
+            self.table.setItem(
+                row, CHARGES_COL,
+                money_item(expense.charges_paise) if expense.charges_paise else make_item(""),
             )
             self.table.setItem(row, HISAAB_COL, self._hisaab_item(expense))
             details = make_item("", tooltip="Show everyone's share")

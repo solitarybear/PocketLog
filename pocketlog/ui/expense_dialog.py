@@ -32,11 +32,13 @@ from PySide6.QtWidgets import (
 from ..errors import ValidationError
 from ..models import Expense, Participant
 from ..money import (
+    CHARGE_UNITS,
     auto_balance,
     equal_split,
     format_inr,
     parse_paise,
     plain_amount,
+    split_charges,
     validate_split,
 )
 from ..reports import ReportService
@@ -122,6 +124,39 @@ class ExpenseDialog(QDialog):
         hint.setObjectName("muted")
         root.addWidget(hint)
 
+        charges_box = QGroupBox("Extra charges")
+        charges_layout = QVBoxLayout(charges_box)
+        charges_layout.setSpacing(8)
+        charges_row = QHBoxLayout()
+        charges_row.addWidget(QLabel("Delivery / convenience / service charges (₹)"))
+        self.charges_edit = QLineEdit()
+        self.charges_edit.setPlaceholderText("0.00")
+        self.charges_edit.setMaximumWidth(140)
+        self.charges_edit.setToolTip(
+            "Already included in the amount above. It is shared separately; "
+            "the split below is for the rest of the amount."
+        )
+        charges_row.addWidget(self.charges_edit)
+        charges_row.addSpacing(12)
+        self.charges_equal_radio = QRadioButton("Share equally")
+        self.charges_prop_radio = QRadioButton("By each share (%)")
+        self.charges_prop_radio.setToolTip("Each person pays charges in proportion to their share of the rest.")
+        self.charges_group = QButtonGroup(self)
+        self.charges_group.addButton(self.charges_equal_radio)
+        self.charges_group.addButton(self.charges_prop_radio)
+        self.charges_equal_radio.setChecked(True)
+        charges_row.addWidget(self.charges_equal_radio)
+        charges_row.addWidget(self.charges_prop_radio)
+        charges_row.addStretch(1)
+        charges_layout.addLayout(charges_row)
+        self.charges_info = QLabel("")
+        self.charges_info.setObjectName("muted")
+        self.charges_info.setWordWrap(True)
+        charges_layout.addWidget(self.charges_info)
+        root.addWidget(charges_box)
+        unit_key = self.service.db.get_setting("charges_unit", "rupee")
+        self.charges_unit = CHARGE_UNITS.get(unit_key, 100)
+
         split_box = QGroupBox("Split between")
         split_layout = QVBoxLayout(split_box)
         split_layout.setSpacing(8)
@@ -154,9 +189,9 @@ class ExpenseDialog(QDialog):
         split_layout.addLayout(selection_row)
 
         self.participants_table = QTableWidget()
-        self.participants_table.setColumnCount(3)
+        self.participants_table.setColumnCount(5)
         self.participants_table.setHorizontalHeaderLabels(
-            ["Participant", "Include", "Share"]
+            ["Participant", "Include", "Share", "Charges", "Total"]
         )
         self.participants_table.verticalHeader().setVisible(False)
         self.participants_table.setSelectionBehavior(
@@ -172,6 +207,8 @@ class ExpenseDialog(QDialog):
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         header.resizeSection(1, 84)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         self.participants_table.verticalHeader().setDefaultSectionSize(42)
         self.participants_table.setMinimumHeight(150)
         self.participants_table.setMaximumHeight(280)
@@ -271,6 +308,11 @@ class ExpenseDialog(QDialog):
             self.participants_table.setItem(row, 0, name_item)
             self.participants_table.setItem(row, 1, check_item)
             self.participants_table.setItem(row, 2, share_item)
+            for column in (3, 4):
+                extra = QTableWidgetItem("—")
+                extra.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                extra.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                self.participants_table.setItem(row, column, extra)
             self.payer_combo.addItem(participant_label(participant), participant.id)
 
     def _load(self, expense: Expense | None) -> None:
@@ -293,10 +335,14 @@ class ExpenseDialog(QDialog):
             )
         )
         self.notes_edit.setPlainText(expense.notes)
+        if expense.charges_paise:
+            self.charges_edit.setText(plain_amount(expense.charges_paise))
+        self.charges_prop_radio.setChecked(expense.charges_split == "proportional")
         payer_index = self.payer_combo.findData(expense.payer_id)
         if payer_index >= 0:
             self.payer_combo.setCurrentIndex(payer_index)
-        selected = {share.participant_id: share.share_paise for share in expense.shares}
+        # Shares without their charges: the split is for the rest of the amount.
+        selected = {s.participant_id: s.share_paise - s.charge_paise for s in expense.shares}
         for participant_id, row in self._rows.items():
             if participant_id in selected:
                 self.participants_table.item(row, 1).setCheckState(
@@ -318,6 +364,9 @@ class ExpenseDialog(QDialog):
 
     def _wire(self) -> None:
         self.amount_edit.textChanged.connect(self._recompute)
+        self.charges_edit.textChanged.connect(self._recompute)
+        self.charges_equal_radio.toggled.connect(self._refresh_charges)
+        self.payer_combo.currentIndexChanged.connect(self._refresh_charges)
         self.equal_radio.toggled.connect(self._mode_changed)
         self.custom_radio.toggled.connect(self._mode_changed)
         self.participants_table.itemChanged.connect(self._item_changed)
@@ -381,6 +430,82 @@ class ExpenseDialog(QDialog):
         except ValidationError:
             return None
 
+    def _try_charges(self) -> int | None:
+        text = self.charges_edit.text().strip()
+        if not text:
+            return 0
+        try:
+            value = parse_paise(text)
+        except ValidationError:
+            return None
+        return value if value >= 0 else None
+
+    def _split_total(self) -> int | None:
+        """The amount the split below shares: the total without extra charges."""
+        total, charges = self._try_total(), self._try_charges()
+        if total is None or charges is None or charges > total:
+            return None
+        return total - charges
+
+    def _base_shares(self) -> dict[int, int] | None:
+        """Current shares before charges, or None while the split is incomplete."""
+        total = self._split_total()
+        selected = self._selected_ids()
+        if total is None or not selected:
+            return None
+        if self.equal_radio.isChecked():
+            return equal_split(total, selected)
+        shares = {}
+        for pid in selected:
+            try:
+                shares[pid] = parse_paise(self.participants_table.item(self._rows[pid], 2).text())
+            except ValidationError:
+                return None
+        return shares
+
+    def _charge_shares(self, base: dict[int, int], charges: int) -> dict[int, int]:
+        mode = "proportional" if self.charges_prop_radio.isChecked() else "equal"
+        return split_charges(charges, base, self.payer_combo.currentData(), mode, self.charges_unit)
+
+    def _refresh_charges(self) -> None:
+        """Fill the Charges and Total columns and explain how charges are shared."""
+        charges = self._try_charges()
+        total = self._try_total()
+        show = bool(charges)
+        self.participants_table.setColumnHidden(3, not show)
+        self.participants_table.setColumnHidden(4, not show)
+        if charges is None:
+            self.charges_info.setText("Enter valid charges, e.g. 12 or 12.50.")
+            self.charges_info.setStyleSheet(f"color: {NEGATIVE};")
+            return
+        self.charges_info.setStyleSheet("")
+        if not charges:
+            self.charges_info.setText("Leave at 0 when there are no extra charges.")
+            return
+        if total is not None and charges >= total:
+            self.charges_info.setText("Charges must be less than the amount.")
+            self.charges_info.setStyleSheet(f"color: {NEGATIVE};")
+            return
+        base = self._base_shares()
+        split = self._charge_shares(base, charges) if base else {}
+        blocked = self.participants_table.blockSignals(True)
+        try:
+            for pid, row in self._rows.items():
+                if pid in split:
+                    self.participants_table.item(row, 3).setText(format_inr(split[pid]))
+                    self.participants_table.item(row, 4).setText(format_inr(base[pid] + split[pid]))
+                else:
+                    self.participants_table.item(row, 3).setText("—")
+                    self.participants_table.item(row, 4).setText("—")
+        finally:
+            self.participants_table.blockSignals(blocked)
+        rest = f" The split below is for the other {format_inr(total - charges)}." if total else ""
+        rounding = "whole rupees" if self.charges_unit == 100 else "the paisa"
+        self.charges_info.setText(
+            f"{format_inr(charges)} is part of the amount.{rest} Each share of the charges "
+            f"is rounded up to {rounding}; the payer takes the difference."
+        )
+
     def _set_share_text(self, row: int, text: str) -> None:
         self._updating = True
         self.participants_table.item(row, 2).setText(text)
@@ -398,7 +523,7 @@ class ExpenseDialog(QDialog):
         """Custom split: keep typed shares, split the rest equally among the others."""
         if not self.custom_radio.isChecked():
             return
-        total = self._try_total()
+        total = self._split_total()
         selected = self._selected_ids()
         self._manual = {pid: v for pid, v in self._manual.items() if pid in selected}
         shares = auto_balance(total, selected, self._manual) if total is not None and total >= 0 and selected else {}
@@ -428,13 +553,18 @@ class ExpenseDialog(QDialog):
             table.blockSignals(False)
         self._set_equal_reference()
         self._update_custom_summary()
+        self._refresh_charges()
 
     def _recompute(self) -> None:
         if self._updating:
             return
+        self._recompute_shares()
+        self._refresh_charges()
+
+    def _recompute_shares(self) -> None:
         self._updating = True
         self._apply_share_flags()
-        total = self._try_total()
+        total = self._split_total()
         selected = self._selected_ids()
         if self.custom_radio.isChecked():
             self._updating = False
@@ -474,7 +604,7 @@ class ExpenseDialog(QDialog):
         self._updating = False
 
     def _set_equal_reference(self) -> None:
-        total = self._try_total()
+        total = self._split_total()
         selected = self._selected_ids()
         if total is None or total <= 0 or not selected:
             self.equal_info.setText(
@@ -493,7 +623,7 @@ class ExpenseDialog(QDialog):
             return
         self._updating = True
         self._apply_share_flags()
-        total = self._try_total()
+        total = self._split_total()
         entered = 0
         invalid: list[str] = []
         for participant_id, row in self._rows.items():
@@ -621,6 +751,12 @@ class ExpenseDialog(QDialog):
             total = parse_paise(self.amount_edit.text())
             if total <= 0:
                 raise ValidationError("Amount must be greater than zero.")
+            charges = self._try_charges()
+            if charges is None:
+                raise ValidationError("Enter valid extra charges, or leave them at 0.")
+            if charges >= total:
+                raise ValidationError("Extra charges must be less than the amount.")
+            split_total = total - charges
             payer_id = self.payer_combo.currentData()
             if payer_id is None:
                 raise ValidationError("Select who paid for this expense.")
@@ -630,7 +766,7 @@ class ExpenseDialog(QDialog):
                     "Select at least one participant to share the expense."
                 )
             if self.equal_radio.isChecked():
-                shares = equal_split(total, selected)
+                shares = equal_split(split_total, selected)
                 split_type = "equal"
             else:
                 shares = {}
@@ -645,8 +781,12 @@ class ExpenseDialog(QDialog):
                         raise ValidationError(
                             f"Enter a valid share for {name}."
                         ) from exc
-                validate_split(total, shares)
+                validate_split(split_total, shares)
                 split_type = "custom"
+            charge_shares = self._charge_shares(shares, charges) if charges else None
+            if charge_shares:
+                shares = {pid: share + charge_shares[pid] for pid, share in shares.items()}
+            charges_split = "proportional" if self.charges_prop_radio.isChecked() else "equal"
             notes = self.notes_edit.toPlainText().strip()
             expense_date = self.date_edit.date().toPython()
             if self.expense is None:
@@ -660,6 +800,8 @@ class ExpenseDialog(QDialog):
                     split_type,
                     credit_card_id=self.payment_combo.currentData(),
                     hisaab_done=self.hisaab_check.isChecked(),
+                    charges=charge_shares,
+                    charges_split=charges_split,
                 )
             else:
                 self.service.expenses.update(
@@ -673,6 +815,8 @@ class ExpenseDialog(QDialog):
                     split_type,
                     credit_card_id=self.payment_combo.currentData(),
                     hisaab_done=self.hisaab_check.isChecked(),
+                    charges=charge_shares,
+                    charges_split=charges_split,
                 )
         except (ValidationError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Cannot save expense", str(exc))

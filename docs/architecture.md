@@ -28,22 +28,27 @@ layers do not import Qt. This keeps the core logic testable without a display.
 
 ## Database
 
-SQLite stores seven tables (schema version 4):
+SQLite stores seven tables (schema version 5):
 
 - `participants` — people, with an `active` flag instead of destructive deletes
   and a `sort_order` used by the custom participant order.
 - `expenses` — description, integer paise, date, payer, notes, split type,
   nullable `credit_card_id` (NULL means savings account) and `hisaab_done`
-  (the expense has been told to everyone in it).
+  (the expense has been told to everyone in it), plus `charges_paise` and
+  `charges_split` ('equal' or 'proportional') for extra charges included in
+  the amount.
 - `app_settings` — key/value settings that belong to the database rather than
   the computer, currently `owner_id` ("who keeps this PocketLog").
 - `expense_shares` — one row per participant sharing an expense, also integer
-  paise. The primary key prevents duplicate shares.
+  paise. `charge_paise` is the part of the share that is extra charges (it may
+  be negative for the payer, who absorbs rounding). The primary key prevents
+  duplicate shares.
 - `settlements` — repayments between two participants.
 - `credit_cards` — unique nicknames and active/archived state.
 - `card_payments` — repayments to cards, deliberately excluded from expenses and
   participant settlement calculations. Card balances aggregate purchases minus repayments.
 
+Version-4 upgrades save a `pre-v5` snapshot before adding the charges columns.
 Version-3 upgrades save a `pre-v4` snapshot before adding `hisaab_done`
 (existing expenses start as not shared) and `app_settings`.
 Version-2 upgrades likewise save a `pre-v3` snapshot before adding
