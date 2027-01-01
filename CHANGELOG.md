@@ -1,9 +1,9 @@
-# Unreleased
+# v2.4.0 — 1 January 2027
 
 - New look throughout: PocketLog draws its own title bar (drag to move,
   double-click to maximize, edges to resize) with round minimize, maximize and
-  close buttons, sidebar icons, calmer colours (a
-  warm cream instead of white in the light theme) and tables with thin dividers.
+  close buttons, sidebar icons, calmer colours (a warm cream instead of white in
+  the light theme) and tables with thin dividers.
   Date boxes open a rounded calendar that matches the theme.
   Messages, questions and renames open inside the window in the same style.
   Filters, settlements and card repayments use fewer, shorter lines.
