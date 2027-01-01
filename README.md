@@ -8,9 +8,11 @@ whom.
 There is no account, no cloud service and no network access. Everything is
 stored in one SQLite database in your user folder.
 
-![Expenses page: red icons for hisaab not shared yet and the share drop-down](docs/screenshots/expenses.png)
+![Expenses page in the light theme, grouped by day with each day's total](docs/screenshots/expenses.png)
 
 ![Dashboard in the dark theme](docs/screenshots/dashboard-dark.png)
+
+![Add expense panel in the dark theme](docs/screenshots/add-expense.png)
 
 ## Quick start: download and run (no Python needed)
 
@@ -48,9 +50,8 @@ Prefer running from the source code instead? See *Installation from source* belo
   activity is shown separately from opening/closing balances carried over from
   earlier dates.
 - **UI** — sidebar navigation, search, sorting, date filters, validation
-  messages, and light/dark themes styled after Ubuntu's native applications
-  (a neutral grey canvas, white cards and sidebar, and the Ubuntu orange
-  accent). New expenses start with nobody selected; tick a name, click it, or
+  messages, and light/dark themes (warm cream or dark grey, with an orange
+  accent) in a window that draws its own title bar. New expenses start with nobody selected; tick a name, click it, or
   use Select all / Clear.
 - **Default payer** — in Settings choose whether a new expense starts with the
   payer of the most recent expense or always the same participant. Editing an
@@ -321,6 +322,9 @@ pocketlog/
     dashboard_page.py  summary cards, balances, recent expenses
     expenses_page.py   searchable/sortable expense table and actions
     expense_dialog.py  add/edit form with equal and custom split validation
+    titlebar.py        own title bar, window frame and resize edges
+    messages.py        small message, question and rename popups
+    popup.py           large in-window panel used by the expense form
     balances_page.py   net balances and suggested payments
     settlements_page.py repayment form and history
     reports_page.py    period report, participant summary, expense list

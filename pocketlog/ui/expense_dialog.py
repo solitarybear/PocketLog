@@ -9,15 +9,11 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDateEdit,
-    QDialog,
     QDialogButtonBox,
-    QFormLayout,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QRadioButton,
     QScrollArea,
@@ -42,12 +38,13 @@ from ..money import (
     validate_split,
 )
 from ..reports import ReportService
+from .messages import show_message
+from .popup import PopupDialog
 from .theme import NEGATIVE, POSITIVE
-from .widgets import configure_date_edit
-from .widgets import participant_label
+from .widgets import align_headers, configure_date_edit, field, participant_label
 
 
-class ExpenseDialog(QDialog):
+class ExpenseDialog(PopupDialog):
     def __init__(
         self,
         service: ReportService,
@@ -57,7 +54,7 @@ class ExpenseDialog(QDialog):
         *,
         default_payer_id: int | None = None,
     ):
-        super().__init__(parent)
+        super().__init__("Edit expense" if expense else "Add expense", parent)
         self.service = service
         self.expense = expense
         self.default_payer_id = default_payer_id
@@ -68,28 +65,17 @@ class ExpenseDialog(QDialog):
         # shares what is left equally, so the last one gets the remainder.
         self._manual: dict[int, int] = {}
 
-        self.setWindowTitle("Edit expense" if expense else "Add expense")
-        self.setMinimumWidth(760)
-        self.setModal(True)
-
-        outer = QVBoxLayout(self)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         body = QWidget()
+        body.setObjectName("popupBody")
         scroll.setWidget(body)
-        outer.addWidget(scroll)
+        self.panel_layout.addWidget(scroll, 1)
         root = QVBoxLayout(body)
-        root.setContentsMargins(20, 18, 20, 16)
-        root.setSpacing(12)
+        root.setContentsMargins(24, 18, 24, 18)
+        root.setSpacing(18)
 
-        heading = QLabel("Edit expense" if expense else "Add an expense")
-        heading.setObjectName("sectionTitle")
-        root.addWidget(heading)
-
-        form = QFormLayout()
-        form.setSpacing(9)
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         self.description_edit = QLineEdit()
         self.description_edit.setPlaceholderText("Dinner, cab, groceries…")
         self.amount_edit = QLineEdit()
@@ -98,17 +84,42 @@ class ExpenseDialog(QDialog):
         self.date_edit = QDateEdit()
         configure_date_edit(self.date_edit)
         self.payer_combo = QComboBox()
-        form.addRow("Description", self.description_edit)
-        form.addRow("Amount (₹)", self.amount_edit)
+        # The date is short, so it shares the description's line.
         date_row = QHBoxLayout()
-        date_row.addWidget(self.date_edit, 1)
+        date_row.setSpacing(8)
+        date_row.addWidget(self.date_edit)
+        self.day_buttons: dict[int, QPushButton] = {}
         for label, offset in (("Today", 0), ("Yesterday", -1)):
             button = QPushButton(label)
             button.setObjectName("secondary")
-            button.clicked.connect(lambda _checked=False, days=offset: self.date_edit.setDate(QDate.currentDate().addDays(days)))
+            button.setCheckable(True)
+            button.clicked.connect(lambda _checked=False, days=offset: self._pick_day(days))
             date_row.addWidget(button)
-        form.addRow("Date", date_row)
-        form.addRow("Paid by", self.payer_combo)
+            self.day_buttons[offset] = button
+        self.date_edit.dateChanged.connect(self._mark_day)
+        top_row = QHBoxLayout()
+        top_row.setSpacing(16)
+        top_row.addLayout(field("Description", self.description_edit), 1)
+        top_row.addLayout(field("Date", date_row))
+        root.addLayout(top_row)
+
+        # Below it: the amount, who paid and how on the left, the split on the right.
+        columns = QHBoxLayout()
+        columns.setSpacing(24)
+        root.addLayout(columns, 1)
+        left = QVBoxLayout()
+        left.setSpacing(14)
+        columns.addLayout(left, 2)
+        # The most important number: large, right under the description.
+        self.amount_edit.setFixedWidth(240)
+        amount_field = field("Amount (₹)", self.amount_edit)
+        amount_field.setAlignment(self.amount_edit, Qt.AlignmentFlag.AlignLeft)
+        left.addLayout(amount_field)
+        divider = QFrame()
+        divider.setObjectName("popupDivider")
+        divider.setFixedWidth(1)
+        columns.addWidget(divider)
+
         self.payment_combo = QComboBox()
         self.payment_combo.addItem("Savings account", None)
         for card in self.service.cards.list():
@@ -118,26 +129,27 @@ class ExpenseDialog(QDialog):
         self.payment_combo.setToolTip("Add credit cards in Settings. Record card bill payments on the Credit cards page.")
         if expense:
             self.payment_combo.setCurrentIndex(self.payment_combo.findData(expense.credit_card_id))
-        form.addRow("Payment method", self.payment_combo)
-        root.addLayout(form)
-        hint = QLabel("Payer and sharers are independent. Add credit cards in Settings.")
-        hint.setObjectName("muted")
-        root.addWidget(hint)
+        pay_row = QHBoxLayout()
+        pay_row.setSpacing(12)
+        for label, combo in (("Paid by", self.payer_combo), ("Payment method", self.payment_combo)):
+            # Long names shorten instead of widening the column.
+            combo.setSizeAdjustPolicy(
+                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+            )
+            combo.setMinimumContentsLength(8)
+            pay_row.addLayout(field(label, combo), 1)
+        left.addLayout(pay_row)
 
-        charges_box = QGroupBox("Extra charges")
-        charges_layout = QVBoxLayout(charges_box)
-        charges_layout.setSpacing(8)
         charges_row = QHBoxLayout()
-        charges_row.addWidget(QLabel("Delivery / convenience / service charges (₹)"))
+        charges_row.setSpacing(12)
         self.charges_edit = QLineEdit()
         self.charges_edit.setPlaceholderText("0.00")
-        self.charges_edit.setMaximumWidth(140)
+        self.charges_edit.setFixedWidth(110)
         self.charges_edit.setToolTip(
-            "Already included in the amount above. It is shared separately; "
-            "the split below is for the rest of the amount."
+            "Already included in the amount. It is shared separately; "
+            "the split is for the rest of the amount."
         )
         charges_row.addWidget(self.charges_edit)
-        charges_row.addSpacing(12)
         self.charges_equal_radio = QRadioButton("Share equally")
         self.charges_prop_radio = QRadioButton("By each share (%)")
         self.charges_prop_radio.setToolTip("Each person pays charges in proportion to their share of the rest.")
@@ -148,19 +160,23 @@ class ExpenseDialog(QDialog):
         charges_row.addWidget(self.charges_equal_radio)
         charges_row.addWidget(self.charges_prop_radio)
         charges_row.addStretch(1)
-        charges_layout.addLayout(charges_row)
+        left.addLayout(field("Extra charges: delivery, convenience, service (₹)", charges_row))
         self.charges_info = QLabel("")
         self.charges_info.setObjectName("muted")
         self.charges_info.setWordWrap(True)
-        charges_layout.addWidget(self.charges_info)
-        root.addWidget(charges_box)
+        left.addWidget(self.charges_info)
         unit_key = self.service.db.get_setting("charges_unit", "rupee")
         self.charges_unit = CHARGE_UNITS.get(unit_key, 100)
 
-        split_box = QGroupBox("Split between")
-        split_layout = QVBoxLayout(split_box)
-        split_layout.setSpacing(8)
+        split_layout = QVBoxLayout()
+        split_layout.setSpacing(10)
+        columns.addLayout(split_layout, 3)
         mode_row = QHBoxLayout()
+        mode_row.setSpacing(16)
+        split_title = QLabel("Split between")
+        split_title.setObjectName("sectionTitle")
+        mode_row.addWidget(split_title)
+        mode_row.addStretch(1)
         self.equal_radio = QRadioButton("Equal split")
         self.custom_radio = QRadioButton("Custom split")
         self.mode_group = QButtonGroup(self)
@@ -168,12 +184,11 @@ class ExpenseDialog(QDialog):
         self.mode_group.addButton(self.custom_radio)
         mode_row.addWidget(self.equal_radio)
         mode_row.addWidget(self.custom_radio)
-        mode_row.addStretch(1)
         split_layout.addLayout(mode_row)
 
         selection_row = QHBoxLayout()
-        selection_hint = QLabel("Nobody is selected by default.")
-        selection_hint.setObjectName("muted")
+        self.selection_hint = QLabel("Nobody is selected by default.")
+        self.selection_hint.setObjectName("muted")
         self.select_all_button = QPushButton("Select all")
         self.select_all_button.setObjectName("secondary")
         self.clear_button = QPushButton("Clear")
@@ -181,7 +196,7 @@ class ExpenseDialog(QDialog):
         self.reset_split_button = QPushButton("Reset to equal")
         self.reset_split_button.setObjectName("secondary")
         self.reset_split_button.setToolTip("Forget the amounts you typed and split equally again.")
-        selection_row.addWidget(selection_hint)
+        selection_row.addWidget(self.selection_hint)
         selection_row.addStretch(1)
         selection_row.addWidget(self.reset_split_button)
         selection_row.addWidget(self.select_all_button)
@@ -200,8 +215,9 @@ class ExpenseDialog(QDialog):
         self.participants_table.setSelectionMode(
             QAbstractItemView.SelectionMode.SingleSelection
         )
-        self.participants_table.setAlternatingRowColors(True)
+        self.participants_table.setAlternatingRowColors(False)
         self.participants_table.setShowGrid(False)
+        align_headers(self.participants_table)
         header = self.participants_table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
@@ -210,9 +226,7 @@ class ExpenseDialog(QDialog):
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         self.participants_table.verticalHeader().setDefaultSectionSize(42)
-        self.participants_table.setMinimumHeight(150)
-        self.participants_table.setMaximumHeight(280)
-        split_layout.addWidget(self.participants_table)
+        split_layout.addWidget(self.participants_table, 1)
 
         self.equal_info = QLabel("Enter an amount and select participants.")
         self.equal_info.setObjectName("muted")
@@ -224,21 +238,18 @@ class ExpenseDialog(QDialog):
         self.custom_summary.setObjectName("muted")
         split_layout.addWidget(self.custom_summary)
         split_layout.addWidget(self.custom_remaining)
-        root.addWidget(split_box)
 
-        notes_label = QLabel("Notes (optional)")
-        notes_label.setObjectName("muted")
         self.notes_edit = QTextEdit()
         self.notes_edit.setPlaceholderText("Add any context for this expense…")
-        self.notes_edit.setFixedHeight(70)
-        root.addWidget(notes_label)
-        root.addWidget(self.notes_edit)
-        self.hisaab_check = QCheckBox("Hisaab shared: everyone in this expense has been told")
+        self.notes_edit.setFixedHeight(84)
+        left.addLayout(field("Notes (optional)", self.notes_edit))
+        self.hisaab_check = QCheckBox("Hisaab shared with everyone")
         self.hisaab_check.setToolTip(
             "Tick once you have sent this expense to the people in it. "
             "Unshared expenses get a red icon on the Expenses page."
         )
-        root.addWidget(self.hisaab_check)
+        left.addWidget(self.hisaab_check)
+        left.addStretch(1)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save
@@ -251,16 +262,24 @@ class ExpenseDialog(QDialog):
         cancel_button.setObjectName("secondary")
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
-        outer.addWidget(buttons)
-        self.resize(820, 760)
+        footer = QFrame()
+        footer.setObjectName("popupFooter")
+        footer_layout = QHBoxLayout(footer)
+        footer_layout.setContentsMargins(24, 12, 24, 12)
+        footer_layout.addWidget(buttons)
+        self.panel_layout.addWidget(footer)
+        self.resize(1040, 700)
 
         self._populate(self._available_participants(participants, expense))
         table_height = min(280, 44 + self.participants_table.rowCount() * 42)
-        self.participants_table.setFixedHeight(max(150, table_height))
+        self.participants_table.setMinimumHeight(max(150, table_height))
         self._load(expense)
         self._updating = False
         self._wire()
         self._update_mode()
+        # Tab goes from the description straight to the amount, then the date.
+        self.setTabOrder(self.description_edit, self.amount_edit)
+        self.description_edit.setFocus()
 
     @staticmethod
     def _available_participants(
@@ -317,7 +336,7 @@ class ExpenseDialog(QDialog):
 
     def _load(self, expense: Expense | None) -> None:
         if expense is None:
-            self.date_edit.setDate(QDate.currentDate())
+            self._pick_day(0)
             self.equal_radio.setChecked(True)
             if self.default_payer_id is not None:
                 payer_index = self.payer_combo.findData(self.default_payer_id)
@@ -375,6 +394,17 @@ class ExpenseDialog(QDialog):
         self.clear_button.clicked.connect(self._clear_selection)
         self.reset_split_button.clicked.connect(self._reset_split)
 
+    def _pick_day(self, offset: int) -> None:
+        self.date_edit.setDate(QDate.currentDate().addDays(offset))
+        # A second click leaves the date alone, so restore the highlight here.
+        self._mark_day()
+
+    def _mark_day(self) -> None:
+        """Light up Today or Yesterday when that is the chosen date."""
+        chosen = QDate.currentDate().daysTo(self.date_edit.date())
+        for offset, button in self.day_buttons.items():
+            button.setChecked(offset == chosen)
+
     def _mode_changed(self) -> None:
         if self._updating:
             return
@@ -387,6 +417,7 @@ class ExpenseDialog(QDialog):
         self.custom_summary.setVisible(custom)
         self.custom_remaining.setVisible(custom)
         self.reset_split_button.setVisible(custom)
+        self.selection_hint.setVisible(not custom)  # makes room for the button
         self._apply_share_flags()
         if custom:
             self._rebalance()
@@ -441,7 +472,7 @@ class ExpenseDialog(QDialog):
         return value if value >= 0 else None
 
     def _split_total(self) -> int | None:
-        """The amount the split below shares: the total without extra charges."""
+        """The amount the split shares: the total without extra charges."""
         total, charges = self._try_total(), self._try_charges()
         if total is None or charges is None or charges > total:
             return None
@@ -499,7 +530,7 @@ class ExpenseDialog(QDialog):
                     self.participants_table.item(row, 4).setText("—")
         finally:
             self.participants_table.blockSignals(blocked)
-        rest = f" The split below is for the other {format_inr(total - charges)}." if total else ""
+        rest = f" The split is for the other {format_inr(total - charges)}." if total else ""
         rounding = "whole rupees" if self.charges_unit == 100 else "the paisa"
         self.charges_info.setText(
             f"{format_inr(charges)} is part of the amount.{rest} Each share of the charges "
@@ -819,7 +850,7 @@ class ExpenseDialog(QDialog):
                     charges_split=charges_split,
                 )
         except (ValidationError, sqlite3.Error) as exc:
-            QMessageBox.warning(self, "Cannot save expense", str(exc))
+            show_message(self, "Cannot save expense", str(exc))
             return
         self.saved = True
         self.accept()

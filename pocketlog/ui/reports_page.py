@@ -4,7 +4,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QMessageBox,
     QTableWidget,
     QVBoxLayout,
     QWidget,
@@ -13,6 +12,7 @@ from PySide6.QtWidgets import (
 from ..errors import ValidationError
 from ..money import format_inr
 from ..reports import ReportService
+from .messages import show_message
 from .period_filter import PeriodFilterWidget
 from .sections import collapsible_section
 from .widgets import (
@@ -148,7 +148,7 @@ class ReportsPage(QWidget):
         try:
             period = self.filter.period()
         except ValidationError as exc:
-            QMessageBox.warning(self, "Invalid filter", str(exc))
+            show_message(self, "Invalid filter", str(exc))
             return
         participant_id = self.filter.participant_id()
         report = self.service.period_report(
@@ -216,7 +216,7 @@ class ReportsPage(QWidget):
                 person = None
         self.expense_table.setColumnHidden(3, person is None)
         if person is not None:
-            self.expense_table.setHorizontalHeaderItem(3, make_item(f"{person} net"))
+            self.expense_table.setHorizontalHeaderItem(3, make_item(f"{person} net", align_right=True))
         self.expense_table.setRowCount(len(report.expenses))
         for row_index, expense in enumerate(report.expenses):
             net = expense.participant_net_paise(participant_id) if person is not None else None

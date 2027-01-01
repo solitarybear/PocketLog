@@ -8,10 +8,8 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -28,6 +26,7 @@ from ..participants import (
 )
 from ..reports import ReportService
 from .cards_page import CardSettings
+from .messages import ask_text, confirm, show_message
 from .sections import COMPACT, LAYOUT_POLICIES, POLICY_LABELS, collapsible_section
 from .widgets import (
     DataBus,
@@ -311,7 +310,7 @@ class SettingsPage(QWidget):
         try:
             self.service.participants.set_custom_order([int(i) for i in ids])
         except ValidationError as exc:
-            QMessageBox.warning(self, "Cannot reorder participants", str(exc))
+            show_message(self, "Cannot reorder participants", str(exc))
             return
         self.bus.changed.emit()
         if selected is not None:
@@ -361,7 +360,7 @@ class SettingsPage(QWidget):
         try:
             self.service.participants.set_owner_id(owner)
         except ValidationError as exc:
-            QMessageBox.warning(self, "Cannot set owner", str(exc))
+            show_message(self, "Cannot set owner", str(exc))
             self._populate_owner()
             return
         self.bus.changed.emit()
@@ -495,7 +494,7 @@ class SettingsPage(QWidget):
         try:
             self.service.participants.add(self.name_edit.text())
         except ValidationError as exc:
-            QMessageBox.warning(self, "Cannot add participant", str(exc))
+            show_message(self, "Cannot add participant", str(exc))
             return
         self.name_edit.clear()
         self.bus.changed.emit()
@@ -505,15 +504,13 @@ class SettingsPage(QWidget):
         if participant_id is None:
             return
         participant = self.service.participants.get(participant_id)
-        name, accepted = QInputDialog.getText(
-            self, "Edit participant", "Participant name:", text=participant.name
-        )
-        if not accepted:
+        name = ask_text(self, "Edit participant", "Participant name", participant.name)
+        if name is None:
             return
         try:
             self.service.participants.rename(participant_id, name)
         except ValidationError as exc:
-            QMessageBox.warning(self, "Cannot rename participant", str(exc))
+            show_message(self, "Cannot rename participant", str(exc))
             return
         self.bus.changed.emit()
 
@@ -538,21 +535,21 @@ class SettingsPage(QWidget):
                 )
             else:
                 settled = ""
-            answer = QMessageBox.question(
+            confirmed = confirm(
                 self,
                 "Deactivate participant?",
                 f"Deactivate {participant.name}?\n\n{settled}"
                 "Their name will no longer appear for new expenses, but all "
                 "historical expenses, settlements and balances are preserved.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
+                "Deactivate",
+                danger=True,
             )
-            if answer != QMessageBox.StandardButton.Yes:
+            if not confirmed:
                 return
         try:
             self.service.participants.set_active(participant_id, not participant.active)
         except ValidationError as exc:
-            QMessageBox.warning(self, "Cannot update participant", str(exc))
+            show_message(self, "Cannot update participant", str(exc))
             return
         self.bus.changed.emit()
 
@@ -563,6 +560,6 @@ class SettingsPage(QWidget):
         try:
             self.service.db.backup(filename)
         except (OSError, sqlite3.Error) as exc:
-            QMessageBox.warning(self, "Cannot save backup", str(exc))
+            show_message(self, "Cannot save backup", str(exc))
             return
-        QMessageBox.information(self, "Backup saved", "Your expenses, participants, cards and repayments have been backed up.")
+        show_message(self, "Backup saved", "Your expenses, participants, cards and repayments have been backed up.")

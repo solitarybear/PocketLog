@@ -6,14 +6,16 @@ from datetime import date
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QCoreApplication, QDate, QEvent, QPoint, QSettings, Qt, QTimer
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QPushButton, QTableView
 
 from pocketlog.reports import ReportService
 from pocketlog.ui.expense_dialog import ExpenseDialog
 from pocketlog.ui.expenses_page import ExpensesPage
 from pocketlog.ui.main_window import MainWindow
-from pocketlog.ui.widgets import DataBus
+from pocketlog.ui.messages import MessagePopup, ask_text, confirm
+from pocketlog.ui.widgets import DataBus, DatePopup
 
 
 @pytest.fixture(scope="session")
@@ -46,6 +48,9 @@ def test_main_window_builds_all_pages(qapp, db, participants, settings):
         # One date header row plus the expense.
         assert window.expenses_page.table.rowCount() == 2
         assert window.expenses_page.expense_at(1).description == "Today lunch"
+        # The date strip is clearly lower than an expense row.
+        table = window.expenses_page.table
+        assert table.rowHeight(0) <= table.rowHeight(1) * 0.8
         window.go_to_page(2)
         assert window.balances_page.balance_table.rowCount() >= 4
         window.go_to_page(3)
@@ -226,3 +231,171 @@ def test_credit_card_expense_repayment_and_archived_edit(qapp, db, participants,
     assert edit.date_edit.calendarWidget().minimumWidth() >= 400
     for widget in (dialog, new, edit, window):
         widget.close()
+
+
+def test_expense_popup_covers_window_and_blocks_closing(qapp, db, participants, settings):
+    window = MainWindow(db, settings)
+    window.show()
+    dialog = ExpenseDialog(
+        window.service, window.service.participants.list_all(), parent=window.expenses_page
+    )
+    dialog.show()
+    try:
+        assert dialog.geometry().bottomRight() == window.rect().bottomRight()
+        assert dialog.y() == window.title_bar.height()
+        window.resize(1300, 850)
+        qapp.processEvents()
+        assert dialog.geometry().bottomRight() == window.rect().bottomRight()
+        assert dialog.y() == window.title_bar.height()
+        assert dialog.panel.width() > window.width() * 0.9
+        window.close()
+        assert window.isVisible() and dialog.isVisible()
+    finally:
+        dialog.reject()
+    window.close()
+    assert not window.isVisible()
+
+
+def test_window_uses_its_own_title_bar(qapp, db, participants, settings):
+    window = MainWindow(db, settings)
+    window.show()
+    try:
+        assert window.windowFlags() & Qt.WindowType.FramelessWindowHint
+        bar = window.title_bar
+        bar.maximize_button.click()
+        assert window.isMaximized()
+        assert window.corner_radius() == 0
+        assert bar.maximize_button.toolTip() == "Restore"
+        bar.maximize_button.click()
+        assert not window.isMaximized()
+        assert window.corner_radius() > 0
+        bar.minimize_button.click()
+        assert window.isMinimized()
+        window.showNormal()
+        bar.close_button.click()
+        assert not window.isVisible()
+    finally:
+        window.close()
+
+
+def _when_open(window, act):
+    """Run ``act(popup)`` once the popup opened by the next call is showing."""
+
+    def run():
+        popup = next(p for p in window.findChildren(MessagePopup) if p.isVisible())
+        try:
+            act(popup)
+        finally:
+            if popup.isVisible():
+                popup.reject()
+
+    QTimer.singleShot(0, run)
+
+
+def test_popup_closes_when_previous_focus_is_gone(qapp, db, participants, settings):
+    window = MainWindow(db, settings)
+    window.show()
+    try:
+        popup = MessagePopup(window, "Note", "Text")
+        gone = QPushButton()
+        popup._return_focus = gone
+        gone.deleteLater()
+        QCoreApplication.sendPostedEvents(gone, QEvent.Type.DeferredDelete)
+        popup.show()
+        popup.reject()
+        assert not popup.isVisible()
+    finally:
+        window.close()
+
+
+def test_small_popups_answer_and_default_to_cancel(qapp, db, participants, settings):
+    window = MainWindow(db, settings)
+    window.show()
+    try:
+        _when_open(window, lambda p: p.action_button.click())
+        assert confirm(window, "Delete?", "Gone for good.", "Delete", danger=True)
+        # Enter and Esc both leave things as they are.
+        for key in (Qt.Key.Key_Return, Qt.Key.Key_Escape):
+            _when_open(window, lambda p, k=key: QTest.keyClick(p.cancel_button, k))
+            assert not confirm(window, "Delete?", "Gone for good.", "Delete", danger=True)
+
+        def rename(popup):
+            editor = popup.focusWidget()
+            QTest.keyClicks(editor, "Bobby")
+            QTest.keyClick(editor, Qt.Key.Key_Return)
+
+        def fits(popup):
+            assert popup.panel.height() >= popup.panel_layout.minimumSize().height()
+            rename(popup)
+
+        _when_open(window, fits)
+        assert ask_text(window, "Edit participant", "Participant name", "Bob") == "Bobby"
+        _when_open(window, lambda p: p.cancel_button.click())
+        assert ask_text(window, "Edit participant", "Participant name", "Bob") is None
+    finally:
+        window.close()
+
+
+def test_tab_goes_from_description_to_amount(qapp, db, participants, settings):
+    window = MainWindow(db, settings)
+    window.show()
+    dialog = ExpenseDialog(
+        window.service, window.service.participants.list_all(), parent=window.expenses_page
+    )
+    dialog.show()
+    try:
+        dialog.description_edit.setFocus()
+        QTest.keyClick(dialog.description_edit, Qt.Key.Key_Tab)
+        assert dialog.focusWidget() is dialog.amount_edit
+        QTest.keyClick(dialog.amount_edit, Qt.Key.Key_Tab)
+        assert dialog.focusWidget() is dialog.date_edit
+    finally:
+        dialog.reject()
+        window.close()
+
+
+def test_today_and_yesterday_buttons(qapp, db, participants):
+    service = ReportService(db)
+    dialog = ExpenseDialog(service, service.participants.list_all())
+    today, yesterday = dialog.day_buttons[0], dialog.day_buttons[-1]
+    now = QDate.currentDate()
+    assert today.isChecked() and not yesterday.isChecked()
+    for _ in range(2):  # clicking again keeps yesterday selected
+        yesterday.click()
+        assert dialog.date_edit.date() == now.addDays(-1)
+        assert yesterday.isChecked() and not today.isChecked()
+    today.click()
+    assert dialog.date_edit.date() == now and today.isChecked()
+    dialog.date_edit.setDate(now.addDays(-5))
+    assert not today.isChecked() and not yesterday.isChecked()
+    dialog.close()
+
+
+def test_date_popup_picks_a_day(qapp, db, participants, settings):
+    window = MainWindow(db, settings)
+    window.show()
+    dialog = ExpenseDialog(
+        window.service, window.service.participants.list_all(), parent=window.expenses_page
+    )
+    dialog.show()
+    try:
+        edit = dialog.date_edit
+        edit.setDate(QDate(2026, 12, 9))
+        arrow = QPoint(edit.width() - 12, edit.height() // 2)
+        QTest.mouseClick(edit, Qt.MouseButton.LeftButton, pos=arrow)
+        calendar = edit.calendarWidget()
+        assert isinstance(calendar, DatePopup) and calendar.isVisible()
+        days = calendar.findChild(QTableView, "qt_calendar_calendarview")
+        # Row 0 is the weekday names; 15 December 2026 is a Tuesday.
+        cell = next(
+            days.visualRect(days.model().index(row, column)).center()
+            for row in range(1, 7)
+            for column in range(7)
+            if days.model().index(row, column).data() == 15
+        )
+        QTest.mouseClick(days.viewport(), Qt.MouseButton.LeftButton, pos=cell)
+        assert edit.date() == QDate(2026, 12, 15)
+        assert not calendar.isVisible()
+    finally:
+        dialog.reject()
+        window.close()

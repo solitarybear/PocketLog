@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication
 
 from pocketlog.db import SCHEMA_VERSION, Database
 from pocketlog.errors import ValidationError
@@ -276,7 +276,7 @@ def test_expenses_page_hisaab_toggle_popup_and_bulk_mark(qapp, repos, monkeypatc
     assert page.show_shares(0) is None
     page._cell_clicked(1, DETAILS_COL)
 
-    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr("pocketlog.ui.expenses_page.confirm", lambda *a, **k: True)
     page.mark_shown_shared()
     page.refresh()
     assert page.table.rowCount() == 0
