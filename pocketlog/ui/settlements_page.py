@@ -4,11 +4,9 @@ from PySide6.QtCore import QDate
 from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
-    QFormLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QTableWidget,
     QTextEdit,
@@ -19,6 +17,7 @@ from PySide6.QtWidgets import (
 from ..errors import ValidationError
 from ..money import format_inr, parse_paise
 from ..reports import ReportService
+from .messages import confirm, show_message
 from .widgets import configure_date_edit
 from .widgets import (
     DataBus,
@@ -27,6 +26,7 @@ from .widgets import (
     configure_table,
     display_date,
     empty_label,
+    field,
     fill_participant_combo,
     make_item,
     money_item,
@@ -65,8 +65,6 @@ class SettlementsPage(QWidget):
         hint.setWordWrap(True)
         form_layout.addWidget(hint)
 
-        form = QFormLayout()
-        form.setSpacing(9)
         self.from_combo = QComboBox()
         self.to_combo = QComboBox()
         self.amount_edit = QLineEdit()
@@ -76,12 +74,16 @@ class SettlementsPage(QWidget):
         self.notes_edit = QTextEdit()
         self.notes_edit.setPlaceholderText("Optional reference…")
         self.notes_edit.setFixedHeight(64)
-        form.addRow("From", self.from_combo)
-        form.addRow("To", self.to_combo)
-        form.addRow("Amount (₹)", self.amount_edit)
-        form.addRow("Date", self.date_edit)
-        form.addRow("Notes", self.notes_edit)
-        form_layout.addLayout(form)
+        for pair in (
+            (field("From", self.from_combo), field("To", self.to_combo)),
+            (field("Amount (₹)", self.amount_edit), field("Date", self.date_edit)),
+        ):
+            row = QHBoxLayout()
+            row.setSpacing(12)
+            for item in pair:
+                row.addLayout(item, 1)
+            form_layout.addLayout(row)
+        form_layout.addLayout(field("Notes", self.notes_edit))
 
         self.record_button = QPushButton("Record settlement")
         self.record_button.setObjectName("primary")
@@ -170,13 +172,13 @@ class SettlementsPage(QWidget):
                 self.notes_edit.toPlainText(),
             )
         except ValidationError as exc:
-            QMessageBox.warning(self, "Cannot record settlement", str(exc))
+            show_message(self, "Cannot record settlement", str(exc))
             return
         self.amount_edit.clear()
         self.notes_edit.clear()
         self.date_edit.setDate(QDate.currentDate())
         self.bus.changed.emit()
-        QMessageBox.information(
+        show_message(
             self,
             "Settlement recorded",
             f"{format_inr(amount)} was recorded. Balances have been updated.",
@@ -189,18 +191,18 @@ class SettlementsPage(QWidget):
         settlement_id = row_id(self.history_table, row)
         if settlement_id is None:
             return
-        answer = QMessageBox.question(
+        confirmed = confirm(
             self,
             "Delete settlement?",
             "Delete this settlement? Outstanding balances will be recalculated.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
+            "Delete",
+            danger=True,
         )
-        if answer != QMessageBox.StandardButton.Yes:
+        if not confirmed:
             return
         try:
             self.service.settlements.delete(int(settlement_id))
         except ValidationError as exc:
-            QMessageBox.warning(self, "Cannot delete settlement", str(exc))
+            show_message(self, "Cannot delete settlement", str(exc))
             return
         self.bus.changed.emit()

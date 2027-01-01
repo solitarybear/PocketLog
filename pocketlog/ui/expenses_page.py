@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QTableWidget,
     QVBoxLayout,
@@ -26,10 +25,13 @@ from ..money import format_inr
 from ..participants import ORDER_ALPHABETICAL, ORDER_MODES
 from ..reports import ALL_TIME, ReportService
 from .expense_dialog import ExpenseDialog
+from .messages import confirm, show_message
 from .theme import DAY_HEADER
 from .expense_details import ExpenseSharesPopup
 from .period_filter import PeriodFilterWidget
 from .widgets import (
+    BADGE_ROLE,
+    BandDelegate,
     DataBus,
     clear_table,
     configure_table,
@@ -65,6 +67,10 @@ def day_label(day: date) -> str:
 @lru_cache(maxsize=None)
 def _icon(name: str) -> QIcon:
     return QIcon(str(Path(__file__).resolve().parent / "assets" / name))
+
+
+# Date strips only divide the list, so they are clearly lower than expense rows (42).
+DAY_STRIP_HEIGHT = 26
 
 
 class ExpensesPage(QWidget):
@@ -132,6 +138,9 @@ class ExpensesPage(QWidget):
             ["Date", "Description", "Amount", "Net", "Paid by", "Shared with", "Payment method",
              "Charges", "Hisaab", ""],
         )
+        self.table.setItemDelegate(BandDelegate(self.table))
+        # Qt would otherwise hold the strips at its own minimum row height.
+        self.table.verticalHeader().setMinimumSectionSize(DAY_STRIP_HEIGHT)
         header_view = self.table.horizontalHeader()
         header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
@@ -190,7 +199,7 @@ class ExpensesPage(QWidget):
         try:
             period = self.filter.period()
         except ValidationError as exc:
-            QMessageBox.warning(self, "Invalid filter", str(exc))
+            show_message(self, "Invalid filter", str(exc))
             return
         participant_id = self.filter.participant_id()
         person = None
@@ -211,7 +220,7 @@ class ExpensesPage(QWidget):
         clear_table(self.table)
         self.table.setColumnHidden(3, person is None)
         if person is not None:
-            self.table.setHorizontalHeaderItem(3, make_item(f"{person} net"))
+            self.table.setHorizontalHeaderItem(3, make_item(f"{person} net", align_right=True))
             self.participant_note.setText(
                 f"{person} net: green + means {person} paid more than their share "
                 f"(others owe them); red − means someone else paid for {person}."
@@ -299,14 +308,19 @@ class ExpensesPage(QWidget):
             color=colors["text"],
         )
         day_total = make_item(
-            format_inr(sum(e.amount_paise for e in expenses)), align_right=True, bold=True
+            format_inr(sum(e.amount_paise for e in expenses)),
+            align_right=True,
+            bold=True,
+            color=colors["badge_text"],
+            tooltip=f"Total for {day_label(day)}",
         )
+        day_total.setData(BADGE_ROLE, colors["badge"])
         for column in range(self.table.columnCount()):
             item = {1: label, 2: day_total}.get(column) or make_item("")
             item.setFlags(Qt.ItemFlag.ItemIsEnabled)
             item.setBackground(QColor(colors["band"]))
             self.table.setItem(row, column, item)
-        self.table.setRowHeight(row, 36)
+        self.table.setRowHeight(row, DAY_STRIP_HEIGHT)
 
     def expense_at(self, row: int):
         """The expense shown on ``row``, or None for a date header row."""
@@ -359,7 +373,7 @@ class ExpensesPage(QWidget):
         try:
             expense = self.service.expenses.get(summary.id)
         except ValidationError as exc:
-            QMessageBox.warning(self, "Cannot open expense", str(exc))
+            show_message(self, "Cannot open expense", str(exc))
             self.refresh()
             return None
         popup = ExpenseSharesPopup(expense, summary.hisaab_settled, summary.owner_only, self)
@@ -372,15 +386,14 @@ class ExpensesPage(QWidget):
         ids = [e.id for e in self._expenses if not e.hisaab_settled]
         if not ids:
             return
-        answer = QMessageBox.question(
+        confirmed = confirm(
             self,
             "Mark hisaab as shared?",
             f"Mark {len(ids)} listed expense{'s' if len(ids) != 1 else ''} as shared with everyone?\n\n"
             "You can undo any of them later by clicking its icon in the Hisaab column.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
+            "Mark as shared",
         )
-        if answer != QMessageBox.StandardButton.Yes:
+        if not confirmed:
             return
         self.service.expenses.set_hisaab_done(ids, True)
         self.bus.changed.emit()
@@ -421,7 +434,7 @@ class ExpensesPage(QWidget):
     def add_expense(self) -> None:
         active = self.service.participants.list_active()
         if not active:
-            QMessageBox.information(
+            show_message(
                 self,
                 "Add participants first",
                 "Add at least one active participant in Settings before recording an expense.",
@@ -433,7 +446,9 @@ class ExpensesPage(QWidget):
             parent=self,
             default_payer_id=self._resolve_default_payer(),
         )
-        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.saved:
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        dialog.deleteLater()
+        if accepted and dialog.saved:
             self.bus.changed.emit()
 
     def edit_expense(self) -> None:
@@ -443,13 +458,15 @@ class ExpensesPage(QWidget):
         try:
             expense = self.service.expenses.get(expense_id)
         except ValidationError as exc:
-            QMessageBox.warning(self, "Cannot open expense", str(exc))
+            show_message(self, "Cannot open expense", str(exc))
             self.refresh()
             return
         dialog = ExpenseDialog(
             self.service, self.ordered_participants(), expense, parent=self
         )
-        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.saved:
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        dialog.deleteLater()
+        if accepted and dialog.saved:
             self.bus.changed.emit()
 
     def delete_expense(self) -> None:
@@ -459,22 +476,22 @@ class ExpensesPage(QWidget):
         try:
             expense = self.service.expenses.get(expense_id)
         except ValidationError as exc:
-            QMessageBox.warning(self, "Cannot delete expense", str(exc))
+            show_message(self, "Cannot delete expense", str(exc))
             self.refresh()
             return
-        answer = QMessageBox.question(
+        confirmed = confirm(
             self,
             "Delete expense?",
             f'Delete "{expense.description}" ({format_inr(expense.amount_paise)})?\n\n'
             "This will permanently remove the expense and recalculate related balances.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
+            "Delete",
+            danger=True,
         )
-        if answer != QMessageBox.StandardButton.Yes:
+        if not confirmed:
             return
         try:
             self.service.expenses.delete(expense_id)
         except ValidationError as exc:
-            QMessageBox.warning(self, "Cannot delete expense", str(exc))
+            show_message(self, "Cannot delete expense", str(exc))
             return
         self.bus.changed.emit()

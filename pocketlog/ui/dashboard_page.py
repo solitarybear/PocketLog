@@ -6,7 +6,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QMessageBox,
     QTableWidget,
     QVBoxLayout,
     QWidget,
@@ -16,6 +15,7 @@ from ..errors import ValidationError
 from ..models import PeriodReport
 from ..money import format_inr
 from ..reports import ReportService
+from .messages import show_message
 from .period_filter import PeriodFilterWidget
 from .sections import collapsible_section
 from .widgets import (
@@ -147,7 +147,7 @@ class DashboardPage(QWidget):
         try:
             period = self.filter.period()
         except ValidationError as exc:
-            QMessageBox.warning(self, "Invalid filter", str(exc))
+            show_message(self, "Invalid filter", str(exc))
             return
         participant_id = self.filter.participant_id()
         report = self.service.period_report(period, participant_id=participant_id)

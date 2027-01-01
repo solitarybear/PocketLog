@@ -2,17 +2,18 @@ from __future__ import annotations
 
 import sqlite3
 
-from PySide6.QtCore import QDate
+from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDateEdit, QFormLayout, QHBoxLayout, QInputDialog,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget, QVBoxLayout, QWidget,
+    QComboBox, QDateEdit, QHBoxLayout,
+    QLabel, QLineEdit, QPushButton, QTableWidget, QVBoxLayout, QWidget,
 )
 
 from ..errors import ValidationError
 from ..money import parse_paise
+from .messages import ask_text, confirm, show_message
 from .sections import collapsible_section
 from .widgets import (
-    card_with_layout, clear_table, configure_date_edit, configure_table, make_item,
+    card_with_layout, clear_table, configure_date_edit, configure_table, field, make_item,
     make_scroll_page, money_item, page_header, row_id, section_title, selected_row,
 )
 
@@ -75,7 +76,7 @@ class CardSettings(QWidget):
         try:
             self.service.cards.save(self.name_edit.text())
         except (ValidationError, sqlite3.Error) as exc:
-            QMessageBox.warning(self, "Cannot add card", str(exc))
+            show_message(self, "Cannot add card", str(exc))
             return
         self.name_edit.clear()
         self.bus.changed.emit()
@@ -84,12 +85,12 @@ class CardSettings(QWidget):
         row = selected_row(self.table)
         if row is None:
             return
-        name, accepted = QInputDialog.getText(self, "Rename card", "Card nickname:", text=self.table.item(row, 0).text())
-        if accepted:
+        name = ask_text(self, "Rename card", "Card nickname", self.table.item(row, 0).text())
+        if name is not None:
             try:
                 self.service.cards.save(name, row_id(self.table, row))
             except (ValidationError, sqlite3.Error) as exc:
-                QMessageBox.warning(self, "Cannot rename card", str(exc))
+                show_message(self, "Cannot rename card", str(exc))
                 return
             self.bus.changed.emit()
 
@@ -100,7 +101,7 @@ class CardSettings(QWidget):
         try:
             self.service.cards.set_active(row_id(self.table, row), self.table.item(row, 1).text() != "Active")
         except (ValidationError, sqlite3.Error) as exc:
-            QMessageBox.warning(self, "Cannot update card", str(exc))
+            show_message(self, "Cannot update card", str(exc))
             return
         self.bus.changed.emit()
 
@@ -134,7 +135,8 @@ class CardsPage(QWidget):
         hint.setWordWrap(True)
         hint.setObjectName("muted")
         form_layout.addWidget(hint)
-        form = QFormLayout()
+        form = QHBoxLayout()
+        form.setSpacing(12)
         self.card_combo = QComboBox()
         self.amount_edit = QLineEdit()
         self.amount_edit.setPlaceholderText("0.00")
@@ -142,13 +144,16 @@ class CardsPage(QWidget):
         configure_date_edit(self.date_edit)
         self.notes_edit = QLineEdit()
         self.notes_edit.setPlaceholderText("Optional reference or note")
-        for label, widget in (("Credit card", self.card_combo), ("Amount (₹)", self.amount_edit), ("Payment date", self.date_edit), ("Notes", self.notes_edit)):
-            form.addRow(label, widget)
+        self.amount_edit.setFixedWidth(130)
+        form.addLayout(field("Credit card", self.card_combo), 1)
+        form.addLayout(field("Amount (₹)", self.amount_edit))
+        form.addLayout(field("Payment date", self.date_edit))
+        form.addLayout(field("Notes", self.notes_edit), 1)
         form_layout.addLayout(form)
         self.save_button = QPushButton("Record repayment")
         self.save_button.setObjectName("primary")
         self.save_button.clicked.connect(self.save_payment)
-        form_layout.addWidget(self.save_button)
+        form_layout.addWidget(self.save_button, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(form_card)
         history_card, history_layout = collapsible_section("cards.history", "Repayment history · all cards")
         self.history_table = QTableWidget()
@@ -159,7 +164,7 @@ class CardsPage(QWidget):
         self.delete_button.setObjectName("danger")
         self.delete_button.clicked.connect(self.delete_payment)
         self.history_table.itemSelectionChanged.connect(lambda: self.delete_button.setEnabled(selected_row(self.history_table) is not None))
-        history_layout.addWidget(self.delete_button)
+        history_layout.addWidget(self.delete_button, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(history_card)
         layout.addStretch()
         bus.changed.connect(self.refresh)
@@ -197,7 +202,7 @@ class CardsPage(QWidget):
         try:
             self.service.cards.add_payment(self.card_combo.currentData(), parse_paise(self.amount_edit.text()), self.date_edit.date().toPython(), self.notes_edit.text())
         except (ValidationError, sqlite3.Error) as exc:
-            QMessageBox.warning(self, "Cannot record repayment", str(exc))
+            show_message(self, "Cannot record repayment", str(exc))
             return
         self.amount_edit.clear()
         self.notes_edit.clear()
@@ -208,11 +213,11 @@ class CardsPage(QWidget):
         if row is None:
             return
         payment_id = row_id(self.history_table, row)
-        if QMessageBox.question(self, "Delete repayment?", "Remove this recorded repayment? The card balance will be recalculated. No bank payment is reversed.", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+        if not confirm(self, "Delete repayment?", "Remove this recorded repayment? The card balance will be recalculated. No bank payment is reversed.", "Delete", danger=True):
             return
         try:
             self.service.cards.delete_payment(payment_id)
         except (ValidationError, sqlite3.Error) as exc:
-            QMessageBox.warning(self, "Cannot delete repayment", str(exc))
+            show_message(self, "Cannot delete repayment", str(exc))
             return
         self.bus.changed.emit()

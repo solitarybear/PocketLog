@@ -1,7 +1,18 @@
 # Unreleased
 
+- New look throughout: PocketLog draws its own title bar (drag to move,
+  double-click to maximize, edges to resize) with round minimize, maximize and
+  close buttons, sidebar icons, calmer colours (a
+  warm cream instead of white in the light theme) and tables with thin dividers.
+  Date boxes open a rounded calendar that matches the theme.
+  Messages, questions and renames open inside the window in the same style.
+  Filters, settlements and card repayments use fewer, shorter lines.
+- Add / Edit expense opens as a large rounded panel inside the main window, with
+  the page dimmed behind it. Description and date share one line; a large amount,
+  payer, payment method, charges and notes sit beside the split.
 - Expenses are grouped by date when sorted by date: a header row per day shows
-  the day, how many expenses it has and their total.
+  the day, how many expenses it has and their total, in a strip lower than the
+  expense rows; the total stands out in an orange badge.
 - Extra charges (delivery / convenience / service fee) in the expense form,
   shared equally or by each person's share (%). Each person's part is rounded
   up (whole rupees or paise, chosen in Settings → Expense defaults) and the

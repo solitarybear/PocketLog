@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSpinBox,
     QVBoxLayout,
+    QWidget,
 )
 
 from ..models import Participant, Period
@@ -100,27 +101,29 @@ class PeriodFilterWidget(QFrame):
         period_label.setObjectName("muted")
         row1.addWidget(period_label)
         row1.addWidget(self.preset_combo)
-        row1.addWidget(self.month_combo)
-        row1.addWidget(self.year_spin)
-        row1.addWidget(self.start_edit)
-        row1.addWidget(self.end_edit)
-        row1.addStretch(1)
-
-        row2 = QHBoxLayout()
-        row2.setSpacing(8)
         if show_all_participants:
             participant_label = QLabel("Participant")
             participant_label.setObjectName("muted")
-            row2.addWidget(participant_label)
-            row2.addWidget(self.participant_combo)
+            row1.addSpacing(8)
+            row1.addWidget(participant_label)
+            row1.addWidget(self.participant_combo)
+        row1.addStretch(1)
+        row1.addWidget(self.apply_button)
+
+        # Second line, only for the periods that need a month or dates.
+        self.detail_row = QWidget()
+        row2 = QHBoxLayout(self.detail_row)
+        row2.setContentsMargins(0, 0, 0, 0)
+        row2.setSpacing(8)
+        for widget in (self.month_combo, self.year_spin, self.start_edit, self.end_edit):
+            row2.addWidget(widget)
         row2.addStretch(1)
-        row2.addWidget(self.apply_button)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 11, 14, 11)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
         layout.addLayout(row1)
-        layout.addLayout(row2)
+        layout.addWidget(self.detail_row)
 
         index = self.preset_combo.findData(default_preset)
         self.preset_combo.setCurrentIndex(index if index >= 0 else 0)
@@ -136,6 +139,7 @@ class PeriodFilterWidget(QFrame):
         self.year_spin.setVisible(selected_month)
         self.start_edit.setVisible(custom)
         self.end_edit.setVisible(custom)
+        self.detail_row.setVisible(selected_month or custom)
 
     def refresh_participants(self, participants: list[Participant]) -> None:
         fill_participant_combo(self.participant_combo, participants, "All participants")

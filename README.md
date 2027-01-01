@@ -321,6 +321,9 @@ pocketlog/
     dashboard_page.py  summary cards, balances, recent expenses
     expenses_page.py   searchable/sortable expense table and actions
     expense_dialog.py  add/edit form with equal and custom split validation
+    titlebar.py        own title bar, window frame and resize edges
+    messages.py        small message, question and rename popups
+    popup.py           large in-window panel used by the expense form
     balances_page.py   net balances and suggested payments
     settlements_page.py repayment form and history
     reports_page.py    period report, participant summary, expense list

@@ -1,26 +1,110 @@
 from __future__ import annotations
 
 from datetime import date
+from functools import lru_cache
+from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QDate, QEvent, QObject, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetricsF, QIcon, QPainter, QPen, QPixmap, QTextCharFormat
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCalendarWidget,
     QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLayout,
     QScrollArea,
+    QStyleOptionViewItem,
+    QStyledItemDelegate,
     QTableWidget,
+    QTableView,
     QTableWidgetItem,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from ..models import Participant
 from ..money import format_inr
-from .theme import NEGATIVE, POSITIVE
+from .theme import NEGATIVE, POSITIVE, palette
+
+
+_ASSETS = Path(__file__).resolve().parent / "assets"
+
+# Columns holding amounts: their headers line up with the right-aligned numbers.
+MONEY_HEADERS = {
+    "Amount", "Net", "Paid", "Share", "Net activity", "Opening", "Closing",
+    "Settlements sent", "Received", "Net balance", "Purchases", "Repaid",
+    "Outstanding", "Period spending", "Paid (period)", "Share (period)",
+    "Charges", "Total",
+}
+
+
+@lru_cache(maxsize=None)
+def themed_icon(name: str, color: str) -> QIcon:
+    """An icon from ``assets`` drawn in ``color`` (they are stored in grey)."""
+    svg = (_ASSETS / f"{name}.svg").read_text(encoding="utf-8").replace("#8a8a8a", color)
+    # Draw at twice the size so the lines stay sharp on high-density screens.
+    svg = svg.replace('width="20" height="20" viewBox', 'width="40" height="40" viewBox', 1)
+    pixmap = QPixmap()
+    pixmap.loadFromData(svg.encode(), "SVG")
+    return QIcon(pixmap)
+
+
+def field(label: str, editor: QWidget | QLayout) -> QVBoxLayout:
+    """A small caption above its input, so several fields fit on one line."""
+    layout = QVBoxLayout()
+    layout.setSpacing(5)
+    caption = QLabel(label)
+    caption.setObjectName("fieldLabel")
+    layout.addWidget(caption)
+    if isinstance(editor, QWidget):
+        caption.setBuddy(editor)
+        layout.addWidget(editor)
+    else:
+        layout.addLayout(editor)
+    return layout
+
+
+def align_headers(table: QTableWidget) -> None:
+    for column in range(table.columnCount()):
+        item = table.horizontalHeaderItem(column)
+        money = item.text() in MONEY_HEADERS
+        side = Qt.AlignmentFlag.AlignRight if money else Qt.AlignmentFlag.AlignLeft
+        item.setTextAlignment(side | Qt.AlignmentFlag.AlignVCenter)
+
+
+# Item data: colour of a rounded badge drawn behind a right-aligned amount.
+BADGE_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+class BandDelegate(QStyledItemDelegate):
+    """Paints an item's own background and badge, which styled cells leave out."""
+
+    def paint(self, painter, option, index) -> None:
+        band = index.data(Qt.ItemDataRole.BackgroundRole)
+        if band is not None:
+            painter.fillRect(option.rect, band)
+        badge = index.data(BADGE_ROLE)
+        if badge is not None:
+            # Measure with the font really drawn: the table's, as bold as the item.
+            styled = QStyleOptionViewItem(option)
+            self.initStyleOption(styled, index)
+            font = QFont(option.font)
+            font.setBold(styled.font.bold())
+            text_width = QFontMetricsF(font).horizontalAdvance(index.data())
+            # The text ends 11 px from the cell's edge: 8 of padding, 3 of margin.
+            width = text_width + 14
+            area = QRectF(option.rect.right() - 3 - width, option.rect.top() + 2.5, width, option.rect.height() - 6)
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(badge))
+            painter.drawRoundedRect(area, 7, 7)
+            painter.restore()
+        super().paint(painter, option, index)
 
 
 class DataBus(QObject):
@@ -132,14 +216,17 @@ def configure_table(table: QTableWidget, headers: list[str], stretch_last: bool 
     table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-    table.setAlternatingRowColors(True)
+    table.setAlternatingRowColors(False)
     table.setShowGrid(False)
     table.setWordWrap(False)
     table.setSortingEnabled(False)
     header = table.horizontalHeader()
     header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
     if headers:
-        header.setSectionResizeMode(len(headers) - 1, QHeaderView.ResizeMode.Stretch)
+        align_headers(table)
+        # Amounts stay together on the right; the names get the spare width.
+        stretch = 0 if headers[-1] in MONEY_HEADERS else len(headers) - 1
+        header.setSectionResizeMode(stretch, QHeaderView.ResizeMode.Stretch)
     table.verticalHeader().setDefaultSectionSize(42)
     table.setMinimumHeight(150)
 
@@ -262,7 +349,7 @@ def stat_card(title: str, hint: str = "") -> tuple[Card, QLabel, QLabel]:
     layout = QVBoxLayout(card)
     layout.setContentsMargins(16, 14, 16, 14)
     layout.setSpacing(4)
-    title_label = QLabel(title.upper())
+    title_label = QLabel(title)
     title_label.setObjectName("cardTitle")
     value_label = QLabel("₹0.00")
     value_label.setObjectName("statValue")
@@ -272,6 +359,7 @@ def stat_card(title: str, hint: str = "") -> tuple[Card, QLabel, QLabel]:
     layout.addWidget(title_label)
     layout.addWidget(value_label)
     layout.addWidget(hint_label)
+    layout.addStretch(1)  # keeps values level when one hint wraps
     return card, value_label, hint_label
 
 
@@ -296,13 +384,79 @@ def toolbar_row(*widgets) -> QWidget:
     return holder
 
 
+class DatePopup(QCalendarWidget):
+    """Month calendar for date boxes: a rounded card with round day marks."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("datePopup")
+        # Plain QWidget subclasses ignore stylesheet backgrounds without this.
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.setMinimumSize(400, 340)
+        self.setGridVisible(False)
+        self.setFirstDayOfWeek(Qt.DayOfWeek.Monday)
+        self.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
+        self.setHorizontalHeaderFormat(QCalendarWidget.HorizontalHeaderFormat.ShortDayNames)
+        self.layout().setContentsMargins(12, 10, 12, 12)
+        self._days = self.findChild(QTableView, "qt_calendar_calendarview").viewport()
+        self._days.setMouseTracking(True)
+        self._days.installEventFilter(self)
+        self._colors = palette("light")
+
+    def showEvent(self, event) -> None:
+        colors = self._colors = palette(QApplication.instance().property("pocketlogTheme") or "light")
+        for name, icon in (("prevmonth", "calendar-previous"), ("nextmonth", "calendar-next")):
+            button = self.findChild(QToolButton, f"qt_calendar_{name}")
+            button.setIcon(themed_icon(icon, colors["text"]))
+            button.setIconSize(QSize(20, 20))
+        header = QTextCharFormat()
+        header.setForeground(QColor(colors["muted"]))
+        header.setBackground(QColor(colors["card"]))
+        self.setHeaderTextFormat(header)
+        # The weekend would otherwise be red, which here means money owed.
+        for day in (Qt.DayOfWeek.Saturday, Qt.DayOfWeek.Sunday):
+            self.setWeekdayTextFormat(day, header)
+        super().showEvent(event)
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self._days and event.type() in (QEvent.Type.MouseMove, QEvent.Type.Leave):
+            self._days.update()
+        return super().eventFilter(watched, event)
+
+    def paintCell(self, painter, rect, date) -> None:
+        colors = self._colors
+        size = min(rect.width(), rect.height()) - 2
+        mark = QRectF(0, 0, size, size)
+        mark.moveCenter(QRectF(rect).center())
+        text = colors["text"] if date.month() == self.monthShown() else colors["muted"]
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        if date == self.selectedDate():
+            painter.setBrush(QColor(colors["accent"]))
+            painter.drawEllipse(mark)
+            text = "#ffffff"
+        elif rect.contains(self._days.mapFromGlobal(QCursor.pos())):
+            painter.setBrush(QColor(colors["selection"]))
+            painter.drawEllipse(mark)
+        elif date == QDate.currentDate():
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(colors["accent"]), 1.5))
+            painter.drawEllipse(mark)
+        painter.setPen(QColor(text))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, str(date.day()))
+        painter.restore()
+
+
 def configure_date_edit(edit) -> None:
     edit.setCalendarPopup(True)
     edit.setDisplayFormat("dd MMM yyyy")
     edit.setMinimumWidth(185)
     edit.setAccessibleName("Date")
-    calendar = edit.calendarWidget()
-    calendar.setMinimumSize(400, 320)
-    calendar.setGridVisible(False)
-    calendar.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
-    calendar.setNavigationBarVisible(True)
+    edit.setCalendarWidget(DatePopup())
+    # The pop-up window itself is see-through so the card's round corners show.
+    popup = edit.calendarWidget().window()
+    if popup is not edit.window():
+        popup.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        popup.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        popup.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint)

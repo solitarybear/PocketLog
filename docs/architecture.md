@@ -92,6 +92,20 @@ The expense dialog keeps payer and sharers independent. For new expenses nobody
 is selected by default; a name click, Include checkbox, Select all or Clear
 updates `expense_shares` before saving.
 
+`ExpenseDialog` extends `PopupDialog` (`ui/popup.py`), a modal panel drawn as a
+child widget over the main window, below its title bar. It follows the window's size, keeps Tab
+inside itself and blocks closing the window while it is open.
+`ui/messages.py` builds the small popups on it: `show_message`, `confirm` and
+`ask_text`. Only the system file picker and startup errors are separate windows.
+
+## Window frame
+
+`MainWindow` extends `FramelessMainWindow` (`ui/titlebar.py`), which removes the
+system title bar. `WindowFrame` paints the rounded canvas and sidebar
+tint; `TitleBar` and `ResizeEdges` hand moving and resizing to the window
+manager (`startSystemMove` / `startSystemResize`), so snapping keeps working.
+Pages have transparent backgrounds and let the frame show through.
+
 ## Sections and ordering
 
 `ui/sections.py` provides `CollapsibleSection`, a card whose body can be folded

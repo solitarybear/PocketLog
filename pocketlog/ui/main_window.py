@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QSettings, QSize, Qt
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QMainWindow,
     QPushButton,
     QStackedWidget,
     QVBoxLayout,
@@ -26,8 +25,12 @@ from .reports_page import ReportsPage
 from .settings_page import SettingsPage
 from .sections import CollapsibleSection, SectionStateStore
 from .settlements_page import SettlementsPage
-from .theme import stylesheet
-from .widgets import DataBus
+from .theme import palette, stylesheet
+from .titlebar import FramelessMainWindow
+from .widgets import DataBus, themed_icon
+
+
+SIDEBAR_WIDTH = 226
 
 
 def _migrate_legacy_settings(settings: QSettings) -> None:
@@ -42,7 +45,7 @@ def _migrate_legacy_settings(settings: QSettings) -> None:
     settings.sync()
 
 
-class MainWindow(QMainWindow):
+class MainWindow(FramelessMainWindow):
     def __init__(self, db: Database, settings: QSettings | None = None):
         super().__init__()
         self.db = db
@@ -76,33 +79,22 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1040, 700)
         self.resize(1240, 820)
 
-        root = QWidget()
-        root.setObjectName("appRoot")
-        self.setCentralWidget(root)
-        root_layout = QHBoxLayout(root)
-        root_layout.setContentsMargins(0, 0, 0, 0)
+        root = self.build_frame(SIDEBAR_WIDTH)
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(self.title_bar)
+        root_layout = QHBoxLayout()
+        root_layout.setContentsMargins(0, 1, 1, 1)
         root_layout.setSpacing(0)
+        outer.addLayout(root_layout, 1)
 
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(238)
+        sidebar.setFixedWidth(SIDEBAR_WIDTH + 1)
         sidebar_layout = QVBoxLayout(sidebar)
-        sidebar_layout.setContentsMargins(16, 20, 16, 18)
-        sidebar_layout.setSpacing(8)
-
-        app_name = QLabel(APP_NAME)
-        app_name.setObjectName("appName")
-        tagline = QLabel("Shared expenses, settled simply.")
-        tagline.setObjectName("appTagline")
-        tagline.setWordWrap(True)
-        sidebar_layout.addWidget(app_name)
-        sidebar_layout.addWidget(tagline)
-        sidebar_layout.addSpacing(16)
-
-        section = QLabel("MENU")
-        section.setObjectName("sidebarSection")
-        sidebar_layout.addWidget(section)
-        sidebar_layout.addSpacing(2)
+        sidebar_layout.setContentsMargins(12, 16, 13, 16)
+        sidebar_layout.setSpacing(4)
 
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
@@ -116,10 +108,17 @@ class MainWindow(QMainWindow):
             "Settings",
             "Credit cards",
         ]
+        self.nav_icons = [
+            "nav-dashboard", "nav-expenses", "nav-balances", "nav-settlements",
+            "nav-reports", "nav-settings", "nav-cards",
+        ]
         for index, label in enumerate(nav_items):
-            button = QPushButton(label)
+            button = QPushButton(f"  {label}")
             button.setObjectName("navButton")
             button.setCheckable(True)
+            button.setIconSize(QSize(20, 20))
+            # Keyboard users still get a focus ring; a click leaves none behind.
+            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(
                 lambda _checked=False, i=index: self.go_to_page(i)
@@ -132,13 +131,14 @@ class MainWindow(QMainWindow):
         sidebar_layout.addWidget(self.nav_buttons[5])
         sidebar_layout.addStretch(1)
         self.theme_button = QPushButton("")
-        self.theme_button.setObjectName("sidebarButton")
+        self.theme_button.setObjectName("navButton")
+        self.theme_button.setIconSize(QSize(20, 20))
+        self.theme_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.theme_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.theme_button.clicked.connect(self.toggle_theme)
         sidebar_layout.addWidget(self.theme_button)
-        version = QLabel(f"Offline · v{__version__}")
-        version.setObjectName("appTagline")
-        version.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        version = QLabel(f"  Offline · v{__version__}")
+        version.setObjectName("appVersion")
         sidebar_layout.addWidget(version)
         root_layout.addWidget(sidebar)
 
@@ -193,6 +193,7 @@ class MainWindow(QMainWindow):
 
         self.apply_theme()
         self.go_to_page(0)
+        self.frame.setFocus()
         geometry = self.qsettings.value("geometry")
         if geometry is not None:
             self.restoreGeometry(geometry)
@@ -248,10 +249,18 @@ class MainWindow(QMainWindow):
     def apply_theme(self) -> None:
         app = QApplication.instance()
         if app is not None:
+            app.setProperty("pocketlogTheme", self.theme)
             app.setStyleSheet(stylesheet(self.theme))
         self.theme_button.setText(
-            "Switch to light theme" if self.theme == "dark" else "Switch to dark theme"
+            "  Light theme" if self.theme == "dark" else "  Dark theme"
         )
+        color = palette(self.theme)["text"]
+        self.theme_button.setIcon(
+            themed_icon("theme-light" if self.theme == "dark" else "theme-dark", color)
+        )
+        for button, icon in zip(self.nav_buttons, self.nav_icons):
+            button.setIcon(themed_icon(icon, color))
+        self.update_frame()
 
     def toggle_theme(self) -> None:
         self.set_theme("light" if self.theme == "dark" else "dark")
